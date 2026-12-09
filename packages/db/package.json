@@ -8,5 +8,8 @@
   },
   "dependencies": {
     "kysely": "^0.29.9"
+  },
+  "scripts": {
+    "gen:types": "tsc -p . --noCheck && node dist/scripts/gen-types.js && biome format --write src/schema.generated.ts"
   }
 }
