@@ -1,4 +1,4 @@
-# Piano · Milestone M0 · Fondamenta
+# Piano · Milestone M0 · Fondamenta (chiusa)
 
 Aggiornato: 2026-12-09 · Riferimenti: `docs/superpowers/specs/2026-12-09-m0-fondamenta-design.md` (design), `docs/superpowers/plans/2026-12-09-m0-fondamenta.md` (piano tecnico passo passo).
 
@@ -20,7 +20,7 @@ Repository, CI su Linux/macOS/Windows, accesso a SQLite tramite Kysely su `node:
 
 ## Decisioni aperte che toccano M0
 
-Nessuna blocca M0. D-01 (forma dell'app desktop: proposta Tauri) va decisa prima di M7. D-03 (meccanismo del tempo reale verso il CRM) va confermata in M1.
+Nessuna ha bloccato M0. D-01 decisa: Tauri. D-03 (meccanismo del tempo reale verso il CRM) va confermata in M1.
 
 ## Limiti noti
 

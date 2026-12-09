@@ -10,3 +10,4 @@ Formato: per milestone, voci in italiano semplice.
 - Database SQLite (C-28) tramite `node:sqlite`, senza addon nativi: transazioni sicure con due operatori contemporanei, errori chiari sui vincoli, date e valori mancanti gestiti senza perdite silenziose.
 - Modello dati completo: 11 anagrafiche e le 44 tabelle del modello v3, con viste di disponibilità e avanzamento dei carichi e dati di base. Gli aggiornamenti del database si applicano tutti o nessuno; un database creato da una versione più recente viene rifiutato con un messaggio chiaro.
 - Tipi TypeScript generati dal database, con un test che segnala se non sono aggiornati.
+- Dopo la revisione finale: valori non validi rifiutati con errore chiaro invece di essere salvati male; errore immediato invece di blocco se il database è usato in modo scorretto dentro una transazione; apertura sicura di un file che non è un database.
