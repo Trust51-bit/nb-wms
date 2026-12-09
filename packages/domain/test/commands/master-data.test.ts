@@ -2,7 +2,7 @@ import { SYSTEM_USER_EMAIL } from '@nbwms/db';
 import type { Actor } from '@nbwms/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Reserve, UpsertMasterData } from '../../src/index.js';
-import { createFixture, type Fixture, seedStock } from '../fixtures.js';
+import { createFixture, createUnit, type Fixture, seedStock } from '../fixtures.js';
 import { failure, run } from './helpers.js';
 
 describe('UpsertMasterData', () => {
@@ -214,6 +214,109 @@ describe('UpsertMasterData', () => {
     const order = await fx.db.selectFrom('ORDINE_FORNITORE').selectAll().executeTakeFirstOrThrow();
     expect(rows.map((r) => r.id_riga_of)).toEqual([2]);
     expect(order).toMatchObject({ codice: 'OF-1', stato: 'annullato' });
+  });
+
+  it('refuses to delete a supplier line referenced by an inbound document: RIGHE_IN_USO', async () => {
+    await upsert('fornitori', 42, { ragione_sociale: 'Forn A' });
+    const base = { codice: 'of-2', id_fornitore: 42, id_sede_consegna: fx.siteId };
+    const bulk = fx.articles.bulk;
+    await upsert('ordini-fornitori', 800, {
+      ...base,
+      righe: [{ id: 1, id_articolo: bulk, quantita: 10 }],
+    });
+    fx.handle.raw.exec(`PRAGMA foreign_keys = OFF;
+      INSERT INTO RIGA_DOCUMENTO_INGRESSO
+        (id_documento, numero_riga, id_articolo, descrizione, quantita_documento, id_riga_ordine_fornitore)
+      VALUES (999, 1, ${bulk}, 'x', 10, 1);
+      PRAGMA foreign_keys = ON;`);
+
+    const error = await failure(upsert('ordini-fornitori', 800, { ...base, righe: [] }));
+
+    expect(error.code).toBe('RIGHE_IN_USO');
+    const rows = await fx.db.selectFrom('RIGA_ORDINE_FORNITORE').selectAll().execute();
+    expect(rows).toHaveLength(1);
+  });
+
+  describe('serial management of articles', () => {
+    const gestioneOf = async (id: number) =>
+      (
+        await fx.db
+          .selectFrom('ARTICOLO_WMS')
+          .select('gestione')
+          .where('id_articolo', '=', id)
+          .executeTakeFirst()
+      )?.gestione;
+    const article = (extra: Record<string, unknown>) =>
+      upsert('articoli', 95, { codice: 'SN-1', descrizione: 'Notebook', ...extra });
+
+    it('derives seriale from serializzato when no wms is sent', async () => {
+      await article({ serializzato: 1 });
+
+      expect(await gestioneOf(95)).toBe('seriale');
+    });
+
+    it('derives seriale from serializzato when wms has no gestione', async () => {
+      await article({ serializzato: 1, wms: {} });
+
+      expect(await gestioneOf(95)).toBe('seriale');
+    });
+
+    it('always creates the WMS extension, quantita by default', async () => {
+      await article({});
+
+      expect(await gestioneOf(95)).toBe('quantita');
+    });
+
+    it('rejects gestione and serializzato that disagree', async () => {
+      const error = await failure(article({ serializzato: 1, wms: { gestione: 'quantita' } }));
+
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+      expect(error.fields).toHaveProperty(['wms.gestione']);
+    });
+
+    it('refuses to change gestione while the article has stock', async () => {
+      await seedStock(fx, {
+        idArticolo: fx.articles.bulk,
+        idUbicazione: fx.locations.shelfA,
+        stato: 'disponibile',
+        quantita: 2,
+      });
+      const bulk = { codice: 'VITI-M4', descrizione: 'Viti' };
+
+      const viaGestione = await failure(
+        upsert('articoli', fx.articles.bulk, { ...bulk, wms: { gestione: 'seriale' } }),
+      );
+      const viaFlag = await failure(
+        upsert('articoli', fx.articles.bulk, { ...bulk, serializzato: 1 }),
+      );
+
+      expect(viaGestione.fields).toHaveProperty(['wms.gestione']);
+      expect(viaFlag.fields).toHaveProperty(['wms.gestione']);
+      expect(await gestioneOf(fx.articles.bulk)).toBe('quantita');
+    });
+
+    it('refuses to change gestione while the article has units, allows an unchanged value', async () => {
+      await createUnit(fx.db, fx.articles.serial);
+      const serial = { codice: 'NB-PC-01', descrizione: 'PC' };
+
+      const error = await failure(
+        upsert('articoli', fx.articles.serial, { ...serial, wms: { gestione: 'quantita' } }),
+      );
+      const same = await upsert('articoli', fx.articles.serial, {
+        ...serial,
+        wms: { gestione: 'seriale' },
+      });
+
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+      expect(same).toEqual({ creato: false });
+    });
+  });
+
+  it('rejects unknown keys with a field message', async () => {
+    const error = await failure(upsert('sedi', 3, { nome: 'X', tipo: 'locale', indirizo: 'via' }));
+
+    expect(error.code).toBe('ERRORE_VALIDAZIONE');
+    expect(error.fields).toHaveProperty('dati');
   });
 
   it('audits with actor integrazione and enqueues no event', async () => {

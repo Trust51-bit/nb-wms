@@ -25,13 +25,13 @@ const money = z.number().finite().nonnegative();
 const quantity = z.number().positive().finite();
 const optionalNumber = z.number().finite().nullable().optional();
 
-const sede = z.object({
+const sede = z.strictObject({
   nome: text,
   tipo: z.enum(['centrale', 'locale']),
   indirizzo: optionalText,
 });
 
-const articoloWms = z.object({
+const articoloWms = z.strictObject({
   gestione: z.enum(['seriale', 'quantita']).optional(),
   richiede_controllo: optionalFlag,
   brand_interno: optionalFlag,
@@ -43,7 +43,7 @@ const articoloWms = z.object({
   id_ubicazione_pref: optionalId,
 });
 
-const articolo = z.object({
+const articolo = z.strictObject({
   codice: text,
   descrizione: text,
   tipo: z
@@ -67,7 +67,7 @@ const articolo = z.object({
   wms: articoloWms.optional(),
 });
 
-const fornitore = z.object({
+const fornitore = z.strictObject({
   ragione_sociale: text,
   partita_iva: optionalText,
   telefono: optionalText,
@@ -76,7 +76,7 @@ const fornitore = z.object({
   attivo: optionalFlag,
 });
 
-const cliente = z.object({
+const cliente = z.strictObject({
   tipo: z.enum(['privato', 'azienda']),
   nome: optionalText,
   cognome: optionalText,
@@ -92,14 +92,14 @@ const cliente = z.object({
   stato: z.enum(['da_validare', 'da_completare', 'attivo', 'disattivato']).optional(),
 });
 
-const corriere = z.object({
+const corriere = z.strictObject({
   codice: text,
   nome: text,
   url_tracking: optionalText,
   attivo: optionalFlag,
 });
 
-const rigaOrdineCliente = z.object({
+const rigaOrdineCliente = z.strictObject({
   id,
   id_articolo: optionalId,
   tipo_riga: text.optional(),
@@ -107,7 +107,7 @@ const rigaOrdineCliente = z.object({
   quantita: quantity,
 });
 
-const ordineCliente = z.object({
+const ordineCliente = z.strictObject({
   codice: text,
   id_preventivo: optionalId,
   id_cliente: id,
@@ -128,14 +128,14 @@ const ordineCliente = z.object({
   righe: z.array(rigaOrdineCliente),
 });
 
-const rigaOrdineFornitore = z.object({
+const rigaOrdineFornitore = z.strictObject({
   id,
   id_articolo: id,
   quantita: quantity,
   prezzo_acquisto: optionalNumber,
 });
 
-const ordineFornitore = z.object({
+const ordineFornitore = z.strictObject({
   codice: text,
   id_fornitore: id,
   id_ordine: optionalId,

@@ -1,4 +1,9 @@
-import { type MasterDataOf, type MasterDataType, upsertMasterDataSchema } from '@nbwms/shared';
+import {
+  DomainError,
+  type MasterDataOf,
+  type MasterDataType,
+  upsertMasterDataSchema,
+} from '@nbwms/shared';
 import { defineCommand } from '../engine.js';
 import {
   checkReservedLines,
@@ -9,6 +14,7 @@ import {
 } from './master-data/lines.js';
 import {
   checkRefs,
+  findRow,
   type LooseDb,
   mapConstraintError,
   normalizeCodes,
@@ -139,6 +145,7 @@ async function saveArticle(
       'Ubicazione non trovata',
     ),
   ]);
+  const gestione = await resolveManagement(db, id, dati);
   const upserted = await upsertRow(
     db,
     spec.table,
@@ -146,9 +153,60 @@ async function saveArticle(
     id,
     normalizeCodes(own, spec.codes),
   );
-  if (rest.wms === undefined) return { upserted, before: {}, after: {} };
-  const wms = await upsertRow(db, WMS_TABLE, WMS_ID, id, rest.wms);
+  const wms = await upsertRow(db, WMS_TABLE, WMS_ID, id, {
+    ...rest.wms,
+    ...(gestione === undefined ? {} : { gestione }),
+  });
   return { upserted, before: { wms: wms.prima }, after: { wms: wms.dopo } };
+}
+
+type Management = 'seriale' | 'quantita';
+
+/**
+ * The ledger decides serial tracking from ARTICOLO_WMS.gestione only, so it is kept
+ * consistent with `serializzato` and frozen while the article has stock or units.
+ */
+async function resolveManagement(
+  db: LooseDb,
+  id: number,
+  dati: MasterDataOf<'articoli'>,
+): Promise<Management | undefined> {
+  const fromFlag: Management | undefined =
+    dati.serializzato === undefined ? undefined : dati.serializzato === 1 ? 'seriale' : 'quantita';
+  const given = dati.wms?.gestione;
+  if (given !== undefined && fromFlag !== undefined && given !== fromFlag) {
+    throw managementError('La gestione indicata non è coerente con il flag serializzato.');
+  }
+  const wanted = given ?? fromFlag;
+  if (wanted === undefined) return undefined;
+  const current = await findRow(db, WMS_TABLE, WMS_ID, id);
+  const currentManagement = (current?.gestione as Management | undefined) ?? 'quantita';
+  if (wanted !== currentManagement && (await hasStockOrUnits(db, id))) {
+    throw managementError(
+      "Il tipo di gestione (seriale o a quantità) non può cambiare finché l'articolo ha giacenza o esemplari.",
+    );
+  }
+  return wanted;
+}
+
+function managementError(message: string): DomainError {
+  return new DomainError('ERRORE_VALIDAZIONE', message, { fields: { 'wms.gestione': message } });
+}
+
+async function hasStockOrUnits(db: LooseDb, id: number): Promise<boolean> {
+  const stock = await db
+    .selectFrom('SALDO_STOCK')
+    .select('quantita')
+    .where('id_articolo', '=', id)
+    .where('quantita', '>', 0)
+    .executeTakeFirst();
+  if (stock !== undefined) return true;
+  const unit = await db
+    .selectFrom('UNITA_PRODOTTO')
+    .select('id_unita_prodotto')
+    .where('id_articolo', '=', id)
+    .executeTakeFirst();
+  return unit !== undefined;
 }
 
 async function saveCustomerOrder(
