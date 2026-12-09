@@ -5,5 +5,15 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "bin": {
+    "nbwms": "./bin/nbwms.mjs"
+  },
+  "dependencies": {
+    "@nbwms/db": "*",
+    "@nbwms/domain": "*",
+    "@nbwms/shared": "*",
+    "fastify": "^5.12.8",
+    "kysely": "^0.29.9"
   }
 }

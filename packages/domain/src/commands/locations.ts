@@ -1,0 +1,271 @@
+import type { DB } from '@nbwms/db';
+import {
+  createLocationSchema,
+  DomainError,
+  generateLocationsSchema,
+  importLocationsCsvSchema,
+  MAX_LOCATIONS_PER_CALL,
+  normalizeCode,
+  updateLocationSchema,
+} from '@nbwms/shared';
+import type { Insertable, Transaction } from 'kysely';
+import { defineCommand } from '../engine.js';
+import { csvFieldKey, parseLocationsCsv } from './locations-csv.js';
+
+// Location master data (M1 design §Obiettivi 2). The code is immutable once created.
+
+const CHUNK_SIZE = 200;
+const SHELF_DIGITS = 2;
+
+export type GenerateLocationsResult = { creati: number; saltati: string[] };
+export type ImportLocationsResult = { creati: number };
+
+type NewLocation = Insertable<DB['UBICAZIONE']>;
+
+function chunks<T>(items: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += CHUNK_SIZE) out.push(items.slice(i, i + CHUNK_SIZE));
+  return out;
+}
+
+function toCode(raw: string, field: string): string {
+  try {
+    return normalizeCode(raw);
+  } catch {
+    throw new DomainError('ERRORE_VALIDAZIONE', 'Codice non valido.', {
+      fields: { [field]: 'Codice non valido' },
+    });
+  }
+}
+
+async function assertSiteExists(trx: Transaction<DB>, idSede: number): Promise<void> {
+  const site = await trx
+    .selectFrom('SEDE')
+    .select('id_sede')
+    .where('id_sede', '=', idSede)
+    .executeTakeFirst();
+  if (site === undefined) {
+    throw new DomainError('NON_TROVATO', 'Sede non trovata.', { details: { id_sede: idSede } });
+  }
+}
+
+async function existingCodes(
+  trx: Transaction<DB>,
+  idSede: number,
+  codes: readonly string[],
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const part of chunks(codes)) {
+    const rows = await trx
+      .selectFrom('UBICAZIONE')
+      .select('codice')
+      .where('id_sede', '=', idSede)
+      .where('codice', 'in', part)
+      .execute();
+    for (const row of rows) found.add(row.codice);
+  }
+  return found;
+}
+
+async function insertAll(trx: Transaction<DB>, rows: readonly NewLocation[]): Promise<void> {
+  for (const part of chunks(rows)) {
+    await trx.insertInto('UBICAZIONE').values(part).execute();
+  }
+}
+
+const flag = (value: boolean) => (value ? 1 : 0);
+
+export const CreateLocation = defineCommand({
+  name: 'CreateLocation',
+  schema: createLocationSchema,
+  run: async (trx, input) => {
+    await assertSiteExists(trx, input.id_sede);
+    const codice = toCode(input.codice, 'codice');
+    if ((await existingCodes(trx, input.id_sede, [codice])).size > 0) {
+      throw new DomainError(
+        'ERRORE_VALIDAZIONE',
+        `L'ubicazione ${codice} esiste già in questa sede.`,
+        {
+          fields: { codice: `Il codice ${codice} esiste già in questa sede` },
+        },
+      );
+    }
+    const dopo = await trx
+      .insertInto('UBICAZIONE')
+      .values({
+        id_sede: input.id_sede,
+        codice,
+        descrizione: input.descrizione,
+        tipo: input.tipo,
+        zona: input.zona ?? null,
+        corsia: input.corsia ?? null,
+        scaffale: input.scaffale ?? null,
+        livello: input.livello ?? null,
+        posizione: input.posizione ?? null,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    return {
+      result: { id_ubicazione: dopo.id_ubicazione, codice },
+      audit: { entita: 'UBICAZIONE', idEntita: dopo.id_ubicazione, dopo },
+    };
+  },
+});
+
+export const UpdateLocation = defineCommand({
+  name: 'UpdateLocation',
+  schema: updateLocationSchema,
+  run: async (trx, input) => {
+    const prima = await trx
+      .selectFrom('UBICAZIONE')
+      .selectAll()
+      .where('id_ubicazione', '=', input.id_ubicazione)
+      .executeTakeFirst();
+    if (prima === undefined) {
+      throw new DomainError('NON_TROVATO', 'Ubicazione non trovata.', {
+        details: { id_ubicazione: input.id_ubicazione },
+      });
+    }
+    const changes = {
+      ...(input.descrizione === undefined ? {} : { descrizione: input.descrizione }),
+      ...(input.tipo === undefined ? {} : { tipo: input.tipo }),
+      ...(input.attiva === undefined ? {} : { attiva: flag(input.attiva) }),
+      ...(input.bloccata === undefined ? {} : { bloccata: flag(input.bloccata) }),
+    };
+    if (Object.keys(changes).length === 0) {
+      return {
+        result: { id_ubicazione: prima.id_ubicazione },
+        audit: { entita: 'UBICAZIONE', idEntita: prima.id_ubicazione },
+      };
+    }
+    const dopo = await trx
+      .updateTable('UBICAZIONE')
+      .set(changes)
+      .where('id_ubicazione', '=', input.id_ubicazione)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    const keys = Object.keys(changes) as (keyof typeof changes)[];
+    const only = (row: Record<string, unknown>) =>
+      Object.fromEntries(keys.map((key) => [key, row[key]]));
+    return {
+      result: { id_ubicazione: dopo.id_ubicazione },
+      audit: {
+        entita: 'UBICAZIONE',
+        idEntita: dopo.id_ubicazione,
+        prima: only(prima),
+        dopo: only(dopo),
+      },
+    };
+  },
+});
+
+function shelfRange(da: number, a: number): string[] {
+  return Array.from({ length: a - da + 1 }, (_, i) => String(da + i).padStart(SHELF_DIGITS, '0'));
+}
+
+const unique = (values: readonly string[], field: string) => [
+  ...new Set(values.map((v) => toCode(v, field))),
+];
+
+export const GenerateLocations = defineCommand({
+  name: 'GenerateLocations',
+  schema: generateLocationsSchema,
+  run: async (trx, input) => {
+    await assertSiteExists(trx, input.id_sede);
+    const zona = toCode(input.zona, 'zona');
+    const corsie = unique(input.corsie, 'corsie');
+    const livelli = unique(input.livelli, 'livelli');
+    const posizioni = unique(input.posizioni, 'posizioni');
+    const scaffali = shelfRange(input.scaffali.da, input.scaffali.a);
+    const total = corsie.length * scaffali.length * livelli.length * posizioni.length;
+    if (total > MAX_LOCATIONS_PER_CALL) {
+      throw new DomainError(
+        'IMPORT_NON_VALIDO',
+        `Troppe ubicazioni: ${total} richieste, massimo ${MAX_LOCATIONS_PER_CALL} per generazione.`,
+        { details: { richieste: total, massimo: MAX_LOCATIONS_PER_CALL } },
+      );
+    }
+    const candidates: NewLocation[] = [];
+    for (const corsia of corsie) {
+      for (const scaffale of scaffali) {
+        for (const livello of livelli) {
+          for (const posizione of posizioni) {
+            const codice = [zona, corsia, scaffale, livello, posizione].join('-');
+            candidates.push({
+              id_sede: input.id_sede,
+              codice,
+              descrizione: codice,
+              tipo: input.tipo,
+              zona,
+              corsia,
+              scaffale,
+              livello,
+              posizione,
+            });
+          }
+        }
+      }
+    }
+    const existing = await existingCodes(
+      trx,
+      input.id_sede,
+      candidates.map((c) => c.codice),
+    );
+    const toCreate = candidates.filter((c) => !existing.has(c.codice));
+    await insertAll(trx, toCreate);
+    const saltati = candidates.filter((c) => existing.has(c.codice)).map((c) => c.codice);
+    const result: GenerateLocationsResult = { creati: toCreate.length, saltati };
+    return {
+      result,
+      audit: {
+        entita: 'UBICAZIONE',
+        dopo: { id_sede: input.id_sede, creati: toCreate.length, saltati: saltati.length },
+      },
+    };
+  },
+});
+
+export const ImportLocationsCsv = defineCommand({
+  name: 'ImportLocationsCsv',
+  schema: importLocationsCsvSchema,
+  run: async (trx, input) => {
+    await assertSiteExists(trx, input.id_sede);
+    const parsed = parseLocationsCsv(input.csv);
+    if (!parsed.ok) throw importError(parsed.fields);
+    const existing = await existingCodes(
+      trx,
+      input.id_sede,
+      parsed.rows.map((r) => r.location.codice),
+    );
+    const fields = Object.fromEntries(
+      parsed.rows
+        .filter((r) => existing.has(r.location.codice))
+        .map((r) => [
+          csvFieldKey(r.line),
+          `Il codice ${r.location.codice} esiste già in questa sede`,
+        ]),
+    );
+    if (Object.keys(fields).length > 0) throw importError(fields);
+    await insertAll(
+      trx,
+      parsed.rows.map((r) => ({ id_sede: input.id_sede, ...r.location })),
+    );
+    const result: ImportLocationsResult = { creati: parsed.rows.length };
+    return {
+      result,
+      audit: { entita: 'UBICAZIONE', dopo: { id_sede: input.id_sede, creati: result.creati } },
+    };
+  },
+});
+
+function importError(fields: Record<string, string>): DomainError {
+  const first = Object.entries(fields)[0];
+  const summary = first === undefined ? '' : ` ${first[0].replace('_', ' ')}: ${first[1]}.`;
+  return new DomainError(
+    'IMPORT_NON_VALIDO',
+    `Importazione rifiutata, nessuna ubicazione creata.${summary}`,
+    {
+      fields,
+    },
+  );
+}
