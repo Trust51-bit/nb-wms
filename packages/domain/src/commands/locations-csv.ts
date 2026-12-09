@@ -1,6 +1,10 @@
 import {
+  boundedText,
+  codeText,
   LOCATION_TYPES,
   type LocationType,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_LOCATION_CODE_LENGTH,
   MAX_LOCATIONS_PER_CALL,
   normalizeCode,
 } from '@nbwms/shared';
@@ -37,7 +41,22 @@ export type CsvParseResult =
   | { ok: false; fields: Record<string, string> };
 
 const fieldKey = (line: number) => `riga_${line}`;
-const emptyToNull = (cell: string) => (cell === '' ? null : cell);
+
+const codeCell = codeText(MAX_LOCATION_CODE_LENGTH);
+const descriptionCell = boundedText(MAX_DESCRIPTION_LENGTH);
+
+/** Same primitives as CreateLocation / GenerateLocations; returns the stored value or an error. */
+function validCode(cell: string, label: string): { value: string } | { error: string } {
+  const parsed = codeCell.safeParse(cell);
+  if (!parsed.success) return { error: `Campo "${label}" non valido` };
+  try {
+    return { value: normalizeCode(parsed.data) };
+  } catch {
+    return { error: `Campo "${label}" non valido` };
+  }
+}
+
+const RACK_LABELS = ['zona', 'corsia', 'scaffale', 'livello', 'posizione'] as const;
 
 function parseRow(cells: string[]): CsvLocation | string {
   if (cells.length !== CSV_HEADER.length) {
@@ -51,22 +70,29 @@ function parseRow(cells: string[]): CsvLocation | string {
   if (!(LOCATION_TYPES as readonly string[]).includes(tipo)) {
     return `Campo "tipo" non valido: "${tipo}"`;
   }
-  const [zona = '', corsia = '', scaffale = '', livello = '', posizione = ''] = rest;
-  let normalized: string;
-  try {
-    normalized = normalizeCode(codice);
-  } catch {
-    return 'Campo "codice" non valido';
+  const code = validCode(codice, 'codice');
+  if ('error' in code) return code.error;
+  if (!descriptionCell.safeParse(descrizione).success) return 'Campo "descrizione" non valido';
+  const rack: (string | null)[] = [];
+  for (const [index, cell] of rest.entries()) {
+    if (cell === '') {
+      rack.push(null);
+      continue;
+    }
+    const part = validCode(cell, RACK_LABELS[index] ?? 'ubicazione');
+    if ('error' in part) return part.error;
+    rack.push(part.value);
   }
+  const [zona = null, corsia = null, scaffale = null, livello = null, posizione = null] = rack;
   return {
-    codice: normalized,
+    codice: code.value,
     descrizione,
     tipo: tipo as LocationType,
-    zona: emptyToNull(zona),
-    corsia: emptyToNull(corsia),
-    scaffale: emptyToNull(scaffale),
-    livello: emptyToNull(livello),
-    posizione: emptyToNull(posizione),
+    zona,
+    corsia,
+    scaffale,
+    livello,
+    posizione,
   };
 }
 

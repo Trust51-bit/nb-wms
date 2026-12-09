@@ -319,6 +319,50 @@ describe('location commands', () => {
       expect(result.creati).toBe(2);
     });
 
+    it('rejects a NUL in the description with a row error', async () => {
+      const csv = [HEADER, rows[0], 'imp-3;Te\u0000sto;stoccaggio;;;;;'].join('\n');
+      const error = await failure(run(fx, admin, ImportLocationsCsv, { id_sede: fx.siteId, csv }));
+      expect(error.code).toBe('IMPORT_NON_VALIDO');
+      expect(Object.keys(error.fields ?? {})).toEqual(['riga_3']);
+      expect(await codesLike('IMP-')).toEqual([]);
+    });
+
+    it('rejects an oversized code with a row error', async () => {
+      const csv = [HEADER, `${'a'.repeat(1_900_000)};Enorme;stoccaggio;;;;;`].join('\n');
+      const error = await failure(run(fx, admin, ImportLocationsCsv, { id_sede: fx.siteId, csv }));
+      expect(error.code).toBe('IMPORT_NON_VALIDO');
+      expect(Object.keys(error.fields ?? {})).toEqual(['riga_2']);
+    });
+
+    it('rejects invisible characters and over-long rack parts per row', async () => {
+      const csv = [
+        HEADER,
+        'imp-4;Ok;stoccaggio;z\u200b;;;;',
+        `imp-5;Ok;stoccaggio;${'z'.repeat(65)};;;;`,
+      ].join('\n');
+      const error = await failure(run(fx, admin, ImportLocationsCsv, { id_sede: fx.siteId, csv }));
+      expect(Object.keys(error.fields ?? {})).toEqual(['riga_2', 'riga_3']);
+    });
+
+    it('stores lowercase rack parts uppercase', async () => {
+      await run(fx, admin, ImportLocationsCsv, {
+        id_sede: fx.siteId,
+        csv: [HEADER, 'imp-6;Minuscole;stoccaggio;z;a;b;c;d'].join('\n'),
+      });
+      const row = await fx.db
+        .selectFrom('UBICAZIONE')
+        .selectAll()
+        .where('codice', '=', 'IMP-6')
+        .executeTakeFirstOrThrow();
+      expect([row.zona, row.corsia, row.scaffale, row.livello, row.posizione]).toEqual([
+        'Z',
+        'A',
+        'B',
+        'C',
+        'D',
+      ]);
+    });
+
     it('rejects a wrong type on line 3 and creates nothing', async () => {
       const csv = [HEADER, rows[0], 'imp-3;Terza;sbagliato;;;;;'].join('\n');
       const error = await failure(run(fx, admin, ImportLocationsCsv, { id_sede: fx.siteId, csv }));
