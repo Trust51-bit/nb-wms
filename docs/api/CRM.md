@@ -28,13 +28,13 @@ nbwms token crea --nome crm --ambiti wms:read,wms:anagrafiche --scade 2027-12-31
 | `wms:read` | tutte le letture (giacenze, disponibilità, movimenti, ubicazioni, riserve) |
 | `wms:anagrafiche` | invio delle anagrafiche (`PUT /anagrafiche/...`) |
 | `wms:stock` | comandi `reserve` e `release-reservation` |
-| `wms:admin` | comandi sulle ubicazioni (di norma non serve al CRM) |
+| `wms:admin` | comandi sulle ubicazioni, `adjust-authorized` e `reverse-movement` (di norma non serve al CRM) |
 
 Un ambito non ne implica un altro. Senza l'ambito necessario la risposta è `403 NON_AUTORIZZATO`.
 
 ## 2. Inviare le anagrafiche
 
-`PUT /api/v1/anagrafiche/{tipo}/{id}` — `{id}` è l'**id del CRM** (intero positivo); il corpo è direttamente l'oggetto `dati`. Se l'id non esiste viene creato, altrimenti si aggiornano **solo i campi inviati**. Risposta: `{"ok":true,"dati":{"creato":true}}` (`false` se era un aggiornamento). Non esistono cancellazioni: si disattiva (`attivo: 0`, stato `annullato`/`disattivato`).
+`PUT /api/v1/anagrafiche/{tipo}/{id}` — `{id}` è l'**id del CRM** (intero positivo); il corpo è direttamente l'oggetto `dati`. Se l'id non esiste viene creato, altrimenti si aggiorna. Lo schema non è parziale: i campi obbligatori vanno inviati **a ogni PUT**, anche in aggiornamento (sedi: `nome`, `tipo`; articoli: `codice`, `descrizione`; ordini: anche `righe`, ecc.; vedi gli elenchi sotto). I campi facoltativi omessi restano com'erano; inviati con `null` (dove ammesso) vengono azzerati. Risposta: `{"ok":true,"dati":{"creato":true}}` (`false` se era un aggiornamento). Non esistono cancellazioni: si disattiva (`attivo: 0`, stato `annullato`/`disattivato`).
 
 ### Ordine di invio
 
@@ -48,7 +48,7 @@ Un riferimento a un'anagrafica non ancora inviata dà `409 RIFERIMENTO_MANCANTE`
 - Codici (codice articolo, EAN, codice corriere, codice ordine, partita IVA, codice fiscale) sono normalizzati in maiuscolo e senza spazi ai bordi (C-27). Descrizioni e nomi restano come inviati.
 - Articoli: il WMS crea sempre l'estensione magazzino. `gestione` (`seriale` | `quantita`) si ricava da `serializzato` (1 = seriale) se non è indicata; se sono incoerenti → `400` su `wms.gestione`. **La gestione non si può cambiare finché esistono giacenze o esemplari** (`400` su `wms.gestione`).
 - Righe degli ordini: sostituite in blocco (quelle non inviate sono eliminate). Se una riga rimossa o ridotta copre una riserva attiva dell'articolo su quell'ordine → `422 RIGHE_IN_USO` (`details.righe` = id righe coinvolte); anche una riga già usata da documenti di ingresso non si può togliere.
-- `Idempotency-Key` è **facoltativo** su questo endpoint. Senza header ogni PUT viene applicato (il PUT per id è già idempotente per natura: rinviare gli stessi dati non cambia nulla). Con l'header, un nuovo invio con la stessa chiave (1–200 caratteri) **rilegge la risposta della prima volta** senza riapplicare; la stessa chiave con dati diversi dà `409 CHIAVE_IDEMPOTENZA_RIUSATA`. Le chiavi sono globali, non per token.
+- `Idempotency-Key` è **facoltativo** su questo endpoint. Senza header ogni PUT viene applicato (il PUT per id è già idempotente per natura: rinviare gli stessi dati non cambia nulla). Con l'header, un nuovo invio con la stessa chiave (1–200 caratteri) **rilegge la risposta della prima volta** senza riapplicare; la stessa chiave con dati diversi dà `409 CHIAVE_IDEMPOTENZA_RIUSATA`. Le chiavi sono globali, non per token: due client che usano la stessa chiave si scontrano (decisione T-08 e nota nel report M1).
 - Gli upsert non generano avvisi webhook (non muovono giacenza) e sono tracciati nel registro di audit.
 
 ### Esempi (variabili: `H="Authorization: Bearer $TOKEN"`, `U=http://127.0.0.1:8420`)
@@ -238,7 +238,9 @@ Ogni errore ha la stessa forma:
 
 | HTTP | Codici | Significato |
 |---|---|---|
-| 400 | `ERRORE_VALIDAZIONE` | dati o parametri non validi, JSON malformato, chiave di idempotenza mancante, corpo oltre 5 MB |
+| 400 | `ERRORE_VALIDAZIONE` | dati o parametri non validi, JSON malformato, chiave di idempotenza mancante |
+| 413 | `ERRORE_VALIDAZIONE` | corpo della richiesta oltre 5 MB |
+| 415 | `ERRORE_VALIDAZIONE` | tipo di contenuto non supportato (usare `application/json`) |
 | 401 | `NON_AUTENTICATO` | token mancante, sconosciuto, revocato o scaduto |
 | 403 | `NON_AUTORIZZATO` | ambito mancante, oppure header `Origin` non ammesso |
 | 404 | `NON_TROVATO` | risorsa, tipo di anagrafica o comando inesistente |
