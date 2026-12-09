@@ -7,7 +7,7 @@ import {
   ImportLocationsCsv,
   UpdateLocation,
 } from '../../src/index.js';
-import { createActor, createFixture, type Fixture } from '../fixtures.js';
+import { createActor, createFixture, createUnit, type Fixture, seedStock } from '../fixtures.js';
 import { failure, run } from './helpers.js';
 
 const HEADER = 'codice;descrizione;tipo;zona;corsia;scaffale;livello;posizione';
@@ -125,6 +125,94 @@ describe('location commands', () => {
         run(fx, admin, UpdateLocation, { id_ubicazione: 99999, attiva: false }),
       );
       expect(error.code).toBe('NON_TROVATO');
+    });
+
+    describe('availability consistency (C-29)', () => {
+      const stockAt = (idUbicazione: number) =>
+        seedStock(fx, {
+          idArticolo: fx.articles.bulk,
+          idUbicazione,
+          stato: 'disponibile',
+          quantita: 3,
+        });
+      const createTransit = async () =>
+        (
+          await run(fx, admin, CreateLocation, {
+            id_sede: fx.siteId,
+            codice: 'TRANS-1',
+            descrizione: 'Transito',
+            tipo: 'transito',
+          })
+        ).id_ubicazione;
+
+      it('refuses changing tipo to transito while the location holds stock', async () => {
+        await stockAt(fx.locations.shelfA);
+        const error = await failure(
+          run(fx, admin, UpdateLocation, { id_ubicazione: fx.locations.shelfA, tipo: 'transito' }),
+        );
+        expect(error.code).toBe('ERRORE_VALIDAZIONE');
+        expect(error.fields).toHaveProperty('tipo');
+      });
+
+      it('refuses changing tipo away from transito while the location holds stock', async () => {
+        const transit = await createTransit();
+        await stockAt(transit);
+        const error = await failure(
+          run(fx, admin, UpdateLocation, { id_ubicazione: transit, tipo: 'stoccaggio' }),
+        );
+        expect(error.code).toBe('ERRORE_VALIDAZIONE');
+        expect(error.fields).toHaveProperty('tipo');
+      });
+
+      it('refuses deactivation while the location holds stock', async () => {
+        await stockAt(fx.locations.shelfA);
+        const error = await failure(
+          run(fx, admin, UpdateLocation, { id_ubicazione: fx.locations.shelfA, attiva: false }),
+        );
+        expect(error.code).toBe('ERRORE_VALIDAZIONE');
+        expect(error.fields).toHaveProperty('attiva');
+      });
+
+      it('refuses deactivation while a product unit is located there', async () => {
+        const unit = await createUnit(fx.db, fx.articles.serial);
+        await fx.db
+          .updateTable('UNITA_PRODOTTO')
+          .set({ id_ubicazione: fx.locations.shelfB })
+          .where('id_unita_prodotto', '=', unit)
+          .execute();
+        const error = await failure(
+          run(fx, admin, UpdateLocation, { id_ubicazione: fx.locations.shelfB, attiva: false }),
+        );
+        expect(error.fields).toHaveProperty('attiva');
+      });
+
+      it('allows both changes on an empty location', async () => {
+        await run(fx, admin, UpdateLocation, {
+          id_ubicazione: fx.locations.shelfA,
+          tipo: 'transito',
+        });
+        await run(fx, admin, UpdateLocation, {
+          id_ubicazione: fx.locations.shelfA,
+          tipo: 'stoccaggio',
+        });
+        await run(fx, admin, UpdateLocation, { id_ubicazione: fx.locations.shelfA, attiva: false });
+        const row = await fx.db
+          .selectFrom('UBICAZIONE')
+          .select(['tipo', 'attiva'])
+          .where('id_ubicazione', '=', fx.locations.shelfA)
+          .executeTakeFirstOrThrow();
+        expect(row).toEqual({ tipo: 'stoccaggio', attiva: 0 });
+      });
+
+      it('still allows reactivating or unrelated changes on a stocked location', async () => {
+        await stockAt(fx.locations.shelfA);
+        await run(fx, admin, UpdateLocation, {
+          id_ubicazione: fx.locations.shelfA,
+          tipo: 'stoccaggio',
+          descrizione: 'ok',
+          attiva: true,
+        });
+      });
     });
 
     it('a deactivated location no longer accepts movements', async () => {

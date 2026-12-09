@@ -6,6 +6,7 @@ import {
   importLocationsCsvSchema,
   MAX_LOCATIONS_PER_CALL,
   normalizeCode,
+  QTY_TOLERANCE,
   updateLocationSchema,
 } from '@nbwms/shared';
 import type { Insertable, Transaction } from 'kysely';
@@ -112,6 +113,50 @@ export const CreateLocation = defineCommand({
   },
 });
 
+const TRANSIT = 'transito';
+
+/**
+ * C-29: V_DISPONIBILITA excludes 'transito' locations and inactive ones are unusable, so changing
+ * either while stock sits there would silently change availability without an outbox event.
+ * Such changes are only allowed on an empty location (no balance and no product unit).
+ */
+async function assertAvailabilityStaysConsistent(
+  trx: Transaction<DB>,
+  before: { id_ubicazione: number; tipo: string; attiva: number },
+  input: { tipo?: string | undefined; attiva?: boolean | undefined },
+): Promise<void> {
+  const changesTransit =
+    input.tipo !== undefined &&
+    input.tipo !== before.tipo &&
+    (input.tipo === TRANSIT || before.tipo === TRANSIT);
+  const deactivates = input.attiva === false && before.attiva === 1;
+  if (!changesTransit && !deactivates) return;
+  const holdsStock = await locationHoldsStock(trx, before.id_ubicazione);
+  if (!holdsStock) return;
+  const message =
+    'L\u2019ubicazione contiene ancora giacenza: svuotarla prima di cambiarne il tipo da/verso transito o di disattivarla.';
+  throw new DomainError('ERRORE_VALIDAZIONE', message, {
+    fields: changesTransit ? { tipo: message } : { attiva: message },
+    details: { id_ubicazione: before.id_ubicazione },
+  });
+}
+
+async function locationHoldsStock(trx: Transaction<DB>, idUbicazione: number): Promise<boolean> {
+  const balance = await trx
+    .selectFrom('SALDO_STOCK')
+    .select('id_articolo')
+    .where('id_ubicazione', '=', idUbicazione)
+    .where('quantita', '>', QTY_TOLERANCE)
+    .executeTakeFirst();
+  if (balance !== undefined) return true;
+  const unit = await trx
+    .selectFrom('UNITA_PRODOTTO')
+    .select('id_unita_prodotto')
+    .where('id_ubicazione', '=', idUbicazione)
+    .executeTakeFirst();
+  return unit !== undefined;
+}
+
 export const UpdateLocation = defineCommand({
   name: 'UpdateLocation',
   schema: updateLocationSchema,
@@ -126,6 +171,7 @@ export const UpdateLocation = defineCommand({
         details: { id_ubicazione: input.id_ubicazione },
       });
     }
+    await assertAvailabilityStaysConsistent(trx, prima, input);
     const changes = {
       ...(input.descrizione === undefined ? {} : { descrizione: input.descrizione }),
       ...(input.tipo === undefined ? {} : { tipo: input.tipo }),
