@@ -5,8 +5,7 @@ import { memoryDb } from '../helpers.js';
 
 const FIXTURE = `
   INSERT INTO SEDE (id_sede, nome, tipo) VALUES (1, 'Centrale', 'centrale');
-  INSERT INTO UTENTE (id_utente, nome, cognome, email, password_hash, id_ruolo)
-    VALUES (1, 'Mario', 'Rossi', 'm@nb.it', 'h', 2);
+  -- id_utente 1 is the technical system user seeded by migration 0009
   INSERT INTO FORNITORE (id_fornitore, ragione_sociale) VALUES (1, 'Fornitore');
   INSERT INTO ARTICOLO (id_articolo, codice, descrizione) VALUES (1, 'ART1', 'Notebook');
   INSERT INTO UBICAZIONE (id_ubicazione, id_sede, codice, descrizione, tipo)

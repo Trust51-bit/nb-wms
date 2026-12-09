@@ -53,8 +53,8 @@ describe('migration 0001 anagrafiche', () => {
     const insert = (id: number) =>
       `insert into UTENTE (id_utente, nome, cognome, email, password_hash, id_ruolo)
        values (${id}, 'A', 'B', 'a@nb.it', 'h', (select id_ruolo from RUOLO limit 1))`;
-    expect(await failureCode(handle, insert(1))).toBe('OK');
-    expect(await failureCode(handle, insert(2))).toBe('SQLITE_CONSTRAINT_UNIQUE');
+    expect(await failureCode(handle, insert(10))).toBe('OK');
+    expect(await failureCode(handle, insert(11))).toBe('SQLITE_CONSTRAINT_UNIQUE');
   });
 
   it('rejects an unknown site type', async () => {

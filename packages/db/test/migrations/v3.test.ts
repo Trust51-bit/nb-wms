@@ -11,8 +11,7 @@ import { failureCode, listObjects, memoryDb } from '../helpers.js';
 /** Minimal rows that most v3 tables reference. */
 const BASE_ROWS = `
   INSERT INTO SEDE (id_sede, nome, tipo) VALUES (1, 'Centrale', 'centrale');
-  INSERT INTO UTENTE (id_utente, nome, cognome, email, password_hash, id_ruolo)
-    VALUES (1, 'Mario', 'Rossi', 'm@nb.it', 'h', 2);
+  -- id_utente 1 is the technical system user seeded by migration 0009
   INSERT INTO ARTICOLO (id_articolo, codice, descrizione) VALUES (1, 'ART1', 'Notebook');
   INSERT INTO UBICAZIONE (id_ubicazione, id_sede, codice, descrizione, tipo)
     VALUES (1, 1, 'A-01', 'Scaffale A-01', 'stoccaggio');
@@ -56,12 +55,12 @@ describe('migrations 0002-0008 unified model v3', () => {
     expect(result.rows).toEqual([]);
   });
 
-  it('seeds 5 block reasons, 17 anomaly types and 7 settings with modulo.resi off', async () => {
+  it('seeds 5 block reasons, 20 anomaly types and 7 settings with modulo.resi off', async () => {
     const count = async (table: string) =>
       (await sql<{ n: number }>`select count(*) as n from ${sql.table(table)}`.execute(handle.db))
         .rows[0]?.n;
     expect(await count('MOTIVO_BLOCCO')).toBe(5);
-    expect(await count('TIPO_ANOMALIA')).toBe(17);
+    expect(await count('TIPO_ANOMALIA')).toBe(20);
     expect(await count('IMPOSTAZIONE')).toBe(7);
     const resi = await sql<{ valore: string }>`
       select valore from IMPOSTAZIONE where chiave = 'modulo.resi'`.execute(handle.db);
