@@ -244,6 +244,7 @@ describe('A2-I2 database busy answers 503', () => {
     const path = join(dir, 'db.sqlite');
     const handle = openDatabase(path);
     await migrateToLatest(handle.db);
+    await handle.db.insertInto('SEDE').values({ nome: 'Centrale', tipo: 'centrale' }).execute();
     handle.raw.exec('PRAGMA busy_timeout = 0');
     const app = buildApp({ db: handle.db, config: loadConfig(undefined, {}) });
     await app.ready();
@@ -259,8 +260,50 @@ describe('A2-I2 database busy answers 503', () => {
       });
       expect(res.statusCode).toBe(503);
       expect(res.json().errore.messaggio).toMatch(/occupato/i);
-    } finally {
+
+      // Lock released: the same Idempotency-Key now executes exactly once.
       other.exec('ROLLBACK');
+      const retry = await app.inject({
+        method: 'POST',
+        url: '/api/v1/comandi/create-location',
+        headers: { ...bearer(token), 'idempotency-key': 'busy-1' },
+        payload: { id_sede: 1, codice: 'Z-1', descrizione: 'z', tipo: 'stoccaggio' },
+      });
+      expect(retry.statusCode).toBe(200);
+      const executed = await handle.db
+        .selectFrom('COMANDO_ESEGUITO')
+        .selectAll()
+        .where('chiave_idempotenza', '=', 'busy-1')
+        .execute();
+      expect(executed).toHaveLength(1);
+      const locations = await handle.db
+        .selectFrom('UBICAZIONE')
+        .select('id_ubicazione')
+        .where('codice', '=', 'Z-1')
+        .execute();
+      expect(locations).toHaveLength(1);
+
+      // A further retry replays the stored response and changes nothing.
+      const again = await app.inject({
+        method: 'POST',
+        url: '/api/v1/comandi/create-location',
+        headers: { ...bearer(token), 'idempotency-key': 'busy-1' },
+        payload: { id_sede: 1, codice: 'Z-1', descrizione: 'z', tipo: 'stoccaggio' },
+      });
+      expect(again.statusCode).toBe(retry.statusCode);
+      expect(again.json()).toEqual(retry.json());
+      const afterReplay = await handle.db
+        .selectFrom('COMANDO_ESEGUITO')
+        .select('chiave_idempotenza')
+        .where('chiave_idempotenza', '=', 'busy-1')
+        .execute();
+      expect(afterReplay).toHaveLength(1);
+    } finally {
+      try {
+        other.exec('ROLLBACK');
+      } catch {
+        // already released above
+      }
       other.close();
       await app.close();
       await handle.close();

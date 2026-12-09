@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, unlinkSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
 import { migrateToLatest, openDatabase } from '@nbwms/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,11 +13,16 @@ import {
   removeDir,
   runBin,
   type ServeProcess,
+  sleep,
   startServe,
   TEST_TIMEOUT_MS,
+  waitFor,
 } from './bin-helpers.js';
 
 // Process-level hardening of the real executable (attack-3).
+
+/** The graceful shutdown waits 10 s; a forced exit must come much sooner. */
+const FORCED_EXIT_MAX_MS = 3_000;
 
 let dir: string;
 let dbFile: string;
@@ -121,13 +126,34 @@ describe.skipIf(process.platform === 'win32')('executable: signals and database 
   );
 
   it(
-    'A3-I-9 a second signal while shutting down forces the exit',
+    'A3-I-9 a second signal while shutting down forces the exit (code 1, well before the timeout)',
     async () => {
       serve = await startServe(env);
+      // A request that never completes keeps the graceful shutdown waiting.
+      const stuck = connect(Number(new URL(serve.base).port), '127.0.0.1');
+      stuck.on('error', () => {});
+      stuck.write(
+        'POST /api/v1/comandi/move-stock HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{',
+      );
+      await sleep(300);
+
       serve.child.kill('SIGTERM');
+      const running = serve;
+      await waitFor(
+        async () => (/Arresto in corso/.test(running.stderr()) ? true : undefined),
+        EXIT_TIMEOUT_MS,
+      );
+      await sleep(500);
+      expect(serve.child.exitCode).toBeNull(); // still waiting for the stuck request
+
+      const secondSignalAt = Date.now();
       serve.child.kill('SIGINT');
       const code = await serve.waitExit();
-      expect([0, 1]).toContain(code);
+      stuck.destroy();
+
+      expect(code).toBe(1);
+      expect(Date.now() - secondSignalAt).toBeLessThan(FORCED_EXIT_MAX_MS); // not the 10 s timeout
+      expect(serve.stderr()).toMatch(/Secondo segnale ricevuto durante l.arresto: uscita forzata/);
     },
     TEST_TIMEOUT_MS,
   );
