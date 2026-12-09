@@ -275,7 +275,58 @@ describe('applyMovements', () => {
     expect(code).toBe('ERRORE_VALIDAZIONE');
   });
 
-  it('touched lists each (article, site) pair once, for both ends of a transfer', async () => {
+  it('R-23 rejects a transfer between sites', async () => {
+    await seedStock(fx, {
+      idArticolo: fx.articles.bulk,
+      idUbicazione: fx.locations.shelfA,
+      stato: 'disponibile',
+      quantita: 3,
+    });
+    const before = await countMovements();
+
+    const code = await failureCode([
+      {
+        tipo: 'TRANSFER',
+        idArticolo: fx.articles.bulk,
+        quantita: 1,
+        idUbicazioneDa: fx.locations.shelfA,
+        idUbicazioneA: fx.locations.otherSite,
+        statoDa: 'disponibile',
+        statoA: 'disponibile',
+      },
+    ]);
+
+    expect(code).toBe('TRANSIZIONE_NON_AMMESSA');
+    expect(await countMovements()).toBe(before);
+    expect(await balanceOf(fx.db, fx.articles.bulk, fx.locations.shelfA, 'disponibile')).toBe(3);
+    expect(await balanceOf(fx.db, fx.articles.bulk, fx.locations.otherSite, 'disponibile')).toBe(0);
+  });
+
+  it('rejects a block that moves stock to another site', async () => {
+    await seedStock(fx, {
+      idArticolo: fx.articles.bulk,
+      idUbicazione: fx.locations.shelfA,
+      stato: 'disponibile',
+      quantita: 3,
+    });
+
+    const code = await failureCode([
+      {
+        tipo: 'STOCK_BLOCK',
+        idArticolo: fx.articles.bulk,
+        quantita: 1,
+        idUbicazioneDa: fx.locations.shelfA,
+        idUbicazioneA: fx.locations.otherSite,
+        statoDa: 'disponibile',
+        statoA: 'bloccato',
+        motivoBlocco: 'QUARANTENA',
+      },
+    ]);
+
+    expect(code).toBe('TRANSIZIONE_NON_AMMESSA');
+  });
+
+  it('touched lists each (article, site) pair once', async () => {
     await seedStock(fx, {
       idArticolo: fx.articles.bulk,
       idUbicazione: fx.locations.shelfA,
@@ -289,11 +340,13 @@ describe('applyMovements', () => {
         idArticolo: fx.articles.bulk,
         quantita: 1,
         idUbicazioneDa: fx.locations.shelfA,
-        idUbicazioneA: fx.locations.otherSite,
+        idUbicazioneA: fx.locations.shelfB,
         statoDa: 'disponibile',
         statoA: 'disponibile',
       },
+      adjustIn(1, fx.locations.otherSite),
       adjustIn(1, fx.locations.shelfB),
+      adjustIn(1, fx.locations.otherSite),
     ]);
 
     expect(result.touched).toEqual([

@@ -66,8 +66,8 @@ async function applyMovement(
   for (const change of balanceChanges(input)) {
     await writeBalance(trx, m.idArticolo, change);
   }
-  // R-19: the movement belongs to the site where the stock ends up (source site for exits).
-  const site = (locations.a ?? locations.da)?.id_sede;
+  // R-19: the movement belongs to the site of its location(s).
+  const site = (locations.da ?? locations.a)?.id_sede;
   if (site === undefined) throw new Error('Ledger invariant: a movement has at least one location');
   const id = await insertMovement(trx, ctx, m, site, `${ctx.idempotencyKey}#${sequence}`);
   return { id, pairs: pairsOf(m.idArticolo, locations) };
@@ -110,7 +110,16 @@ async function loadLocations(trx: Transaction<DB>, m: ResolvedMovement): Promise
     m.idUbicazioneDa === undefined ? undefined : await loadUsableLocation(trx, m.idUbicazioneDa);
   if (m.idUbicazioneA === undefined) return { da, a: undefined };
   if (m.idUbicazioneA === m.idUbicazioneDa) return { da, a: da };
-  return { da, a: await loadUsableLocation(trx, m.idUbicazioneA) };
+  const a = await loadUsableLocation(trx, m.idUbicazioneA);
+  if (da !== undefined && da.id_sede !== a.id_sede) {
+    // M1 covers intra-site movements only (R-23); inter-site transfers via transit come later.
+    throw new DomainError(
+      'TRANSIZIONE_NON_AMMESSA',
+      "Trasferimento tra sedi non ammesso: i trasferimenti tra sedi passano dall'ubicazione di transito.",
+      { details: { id_sede_da: da.id_sede, id_sede_a: a.id_sede } },
+    );
+  }
+  return { da, a };
 }
 
 async function loadUsableLocation(
@@ -172,6 +181,7 @@ async function writeBalance(
     .where('id_ubicazione', '=', key.id_ubicazione)
     .where('stato_stock', '=', key.stato_stock)
     .executeTakeFirst();
+  // Read-then-write is safe: all transactions are serialized on SQLite (C-28, T-06).
   const quantita = nextQuantity(current?.quantita ?? 0, change.delta);
   const aggiornato_il = new Date().toISOString();
   if (current === undefined) {
