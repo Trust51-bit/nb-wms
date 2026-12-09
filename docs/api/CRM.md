@@ -182,7 +182,7 @@ Ad ogni variazione di giacenza di un (articolo, sede) il WMS invia un `POST` all
 4. Per ogni (`id_articolo`, `id_sede`) tenere il valore con `sequenza` più alta: gli eventi possono arrivare fuori ordine dopo un ritentativo.
 5. Rispondere **2xx entro il timeout** (predefinito 10 s). Qualsiasi altra risposta (anche 3xx: i redirect non vengono seguiti), errore di rete o timeout è un fallimento e l'evento sarà ritentato. Fare il lavoro lento dopo aver risposto.
 
-**Ritentativi**: dopo il fallimento n il WMS aspetta 10 s, 60 s, 5 min, 30 min, poi 1 ora (ripetuta). Gli eventi si inviano in ordine di id e uno che fallisce ferma la coda finché non riesce. Dopo **24 ore** dalla creazione l'evento è abbandonato (stato `errore`) e il magazzino riceve l'anomalia `AVVISO_CRM_NON_CONSEGNATO`; in quel caso il CRM si riallinea leggendo `GET /api/v1/disponibilita`. Per sicurezza conviene una lettura periodica di riconciliazione.
+**Ritentativi**: dopo il fallimento n il WMS aspetta 10 s, 60 s, 5 min, 30 min, poi 1 ora (ripetuta). Gli eventi si inviano in ordine di id e uno che fallisce ferma la coda finché non riesce. Le 24 ore si contano dal **primo tentativo fallito** (non dalla creazione): un evento rimasto in coda mentre il webhook non era configurato o raggiungibile riceve comunque tentativi veri. Se per oltre **24 ore** i tentativi continuano a fallire l'evento è abbandonato (stato `errore`) e il magazzino riceve l'anomalia `AVVISO_CRM_NON_CONSEGNATO`: al massimo **una per ciclo di invio**, che riassume quanti eventi sono stati abbandonati e l'intervallo di id. In quel caso il CRM si riallinea leggendo `GET /api/v1/disponibilita`. Per sicurezza conviene una lettura periodica di riconciliazione.
 
 **Esempio Node (senza dipendenze)**
 

@@ -208,19 +208,29 @@ describe('OutboxWorker', () => {
     expect(waits).toEqual([10, 60, 300, 1800, 3600, 3600]);
   });
 
-  it('gives up after 24 hours: stato errore and one anomaly, queue moves on', async () => {
-    const old = new Date(T0.getTime() - 25 * 3_600_000).toISOString();
-    const stale = await addEvent({ creato_il: old });
-    const fresh = await addEvent();
-    crm.handler = (_req, res, n) => res.writeHead(n === 1 ? 500 : 200).end();
+  it('gives up 24 hours after the first failed attempt: stato errore and one anomaly', async () => {
+    crm.handler = (_req, res) => res.writeHead(500).end();
+    const stale = await addEvent();
     const { worker, clock } = makeWorker();
 
-    expect(await worker.drain()).toBe(1);
+    await worker.drain();
+    const first = await eventRow(stale);
+    expect(first.stato).toBe('da_inviare');
+    expect(first.primo_fallimento_il).toBe(T0.toISOString());
+
+    clock.advance(23 * 3_600_000);
+    await worker.drain();
+    expect((await eventRow(stale)).stato).toBe('da_inviare');
+    expect((await eventRow(stale)).primo_fallimento_il).toBe(T0.toISOString());
+
+    clock.advance(2 * 3_600_000);
+    const fresh = await addEvent();
+    await worker.drain();
 
     const row = await eventRow(stale);
     expect(row.stato).toBe('errore');
     expect(row.ultimo_errore).toContain('500');
-    expect((await eventRow(fresh)).stato).toBe('inviato');
+    expect((await eventRow(fresh)).stato).toBe('da_inviare');
     const anomalies = await db
       .selectFrom('ANOMALIA')
       .selectAll()
@@ -232,6 +242,59 @@ describe('OutboxWorker', () => {
     clock.advance(1_000);
     await worker.drain();
     expect(await db.selectFrom('ANOMALIA').select('id_anomalia').execute()).toHaveLength(1);
+  });
+
+  it('does not give up an old event at its first failed attempt', async () => {
+    crm.handler = (_req, res) => res.writeHead(500).end();
+    const old = new Date(T0.getTime() - 72 * 3_600_000).toISOString();
+    const id = await addEvent({ creato_il: old });
+    const { worker, clock } = makeWorker();
+
+    await worker.drain();
+
+    const row = await eventRow(id);
+    expect(row.stato).toBe('da_inviare');
+    expect(row.tentativi).toBe(1);
+    expect(await db.selectFrom('ANOMALIA').select('id_anomalia').execute()).toHaveLength(0);
+
+    clock.advance(10_000);
+    crm.handler = (_req, res) => res.writeHead(200).end();
+    expect(await worker.drain()).toBe(1);
+    expect((await eventRow(id)).stato).toBe('inviato');
+  });
+
+  it('opens a single summary anomaly per drain round after a long outage', async () => {
+    crm.handler = (_req, res) => res.writeHead(500).end();
+    const ids: number[] = [];
+    for (let i = 0; i < 12; i += 1) ids.push(await addEvent());
+    const longAgo = new Date(T0.getTime() - 30 * 3_600_000).toISOString();
+    await db.updateTable('OUTBOX_EVENTO').set({ primo_fallimento_il: longAgo }).execute();
+    const { worker } = makeWorker();
+
+    await worker.drain();
+
+    const states = await db.selectFrom('OUTBOX_EVENTO').select('stato').execute();
+    expect(states.every((row) => row.stato === 'errore')).toBe(true);
+    const anomalies = await db
+      .selectFrom('ANOMALIA')
+      .selectAll()
+      .where('tipo', '=', 'AVVISO_CRM_NON_CONSEGNATO')
+      .execute();
+    expect(anomalies).toHaveLength(1);
+    expect(anomalies[0]?.descrizione).toContain('12 eventi');
+    expect(anomalies[0]?.descrizione).toContain(String(ids[0]));
+    expect(anomalies[0]?.descrizione).toContain(String(ids[11]));
+  });
+
+  it('wake() after stop() does nothing', async () => {
+    const { worker } = makeWorker();
+    worker.start();
+    await worker.stop();
+    const id = await addEvent();
+    worker.wake();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(crm.received).toHaveLength(0);
+    expect((await eventRow(id)).stato).toBe('da_inviare');
   });
 
   it('sends in id order and stops at the first failure', async () => {

@@ -29,6 +29,7 @@ export function signPayload(secret: string, timestamp: number, body: string): st
 }
 
 type OutboxRow = Selectable<DB['OUTBOX_EVENTO']>;
+type GivenUp = { event: OutboxRow; reason: string };
 
 export class OutboxWorker {
   private running: Promise<number> | null = null;
@@ -73,8 +74,9 @@ export class OutboxWorker {
     this.wake();
   }
 
-  /** Requests an immediate drain, coalesced with any drain already running. */
+  /** Requests an immediate drain, coalesced with any drain already running; no-op unless started. */
   wake(): void {
+    if (!this.started) return;
     this.drain().catch(this.onError);
   }
 
@@ -126,15 +128,21 @@ export class OutboxWorker {
       .execute();
 
     let delivered = 0;
-    for (const event of due) {
-      const failure = await this.send(event, webhookUrl, webhookSecret);
-      if (failure === null) {
-        await this.markSent(event);
-        delivered += 1;
-        continue;
+    const givenUp: GivenUp[] = [];
+    try {
+      for (const event of due) {
+        const failure = await this.send(event, webhookUrl, webhookSecret);
+        if (failure === null) {
+          await this.markSent(event);
+          delivered += 1;
+          continue;
+        }
+        const abandoned = await this.markFailed(event, failure);
+        if (abandoned === null) break; // keep CRM ordering: later events wait for this one
+        givenUp.push(abandoned);
       }
-      const givenUp = await this.markFailed(event, failure);
-      if (!givenUp) break; // keep CRM ordering: later events wait for this one
+    } finally {
+      await this.abandon(givenUp);
     }
     return delivered;
   }
@@ -182,47 +190,71 @@ export class OutboxWorker {
       .execute();
   }
 
-  /** Records the failure; returns true when the event was given up (stato errore). */
-  private async markFailed(event: OutboxRow, reason: string): Promise<boolean> {
+  /**
+   * Records the failure. Returns the event to give up (the 24 h window since its first failed
+   * attempt is over; flushed by `abandon` at the end of the round), otherwise null.
+   */
+  private async markFailed(event: OutboxRow, reason: string): Promise<GivenUp | null> {
     const now = this.clock.now();
     const tentativi = event.tentativi + 1;
-    const givenUp = now.getTime() - Date.parse(event.creato_il) > GIVE_UP_AFTER_MS;
-    const wait = BACKOFF_SECONDS[Math.min(tentativi, BACKOFF_SECONDS.length) - 1] as number;
-    await this.db.transaction().execute(async (trx) => {
-      await trx
+    const primoFallimento = event.primo_fallimento_il ?? now.toISOString();
+    if (now.getTime() - Date.parse(primoFallimento) > GIVE_UP_AFTER_MS) {
+      await this.db
         .updateTable('OUTBOX_EVENTO')
-        .set({
-          tentativi,
-          ultimo_errore: reason,
-          ...(givenUp
-            ? { stato: 'errore', prossimo_tentativo: null }
-            : { prossimo_tentativo: new Date(now.getTime() + wait * 1000).toISOString() }),
-        })
+        .set({ tentativi, ultimo_errore: reason })
         .where('id_evento', '=', event.id_evento)
         .where('stato', '=', 'da_inviare')
         .execute();
-      if (givenUp) await this.openGiveUpAnomaly(trx, event, reason);
-    });
-    return givenUp;
+      return { event, reason };
+    }
+    const wait = BACKOFF_SECONDS[Math.min(tentativi, BACKOFF_SECONDS.length) - 1] as number;
+    await this.db
+      .updateTable('OUTBOX_EVENTO')
+      .set({
+        tentativi,
+        ultimo_errore: reason,
+        primo_fallimento_il: primoFallimento,
+        prossimo_tentativo: new Date(now.getTime() + wait * 1000).toISOString(),
+      })
+      .where('id_evento', '=', event.id_evento)
+      .where('stato', '=', 'da_inviare')
+      .execute();
+    return null;
   }
 
-  private async openGiveUpAnomaly(
-    trx: Parameters<Parameters<ReturnType<Kysely<DB>['transaction']>['execute']>[0]>[0],
-    event: OutboxRow,
-    reason: string,
-  ): Promise<void> {
-    const user = await trx
-      .selectFrom('UTENTE')
-      .select('id_utente')
-      .where('email', '=', SYSTEM_USER_EMAIL)
-      .executeTakeFirstOrThrow();
-    const payload = JSON.parse(event.payload) as { id_sede: number };
-    await openAnomaly(trx, {
-      tipo: ANOMALY_TYPE,
-      contesto: ANOMALY_CONTEXT,
-      idSede: payload.id_sede,
-      idUtente: user.id_utente,
-      descrizione: `Avviso CRM non consegnato: evento ${event.id_evento} (${event.tipo}) abbandonato dopo oltre 24 ore. Ultimo errore: ${reason}`,
+  /** Marks the events as errore and opens ONE summary anomaly, in a single transaction. */
+  private async abandon(givenUp: readonly GivenUp[]): Promise<void> {
+    const first = givenUp[0];
+    const last = givenUp[givenUp.length - 1];
+    if (first === undefined || last === undefined) return;
+    await this.db.transaction().execute(async (trx) => {
+      await trx
+        .updateTable('OUTBOX_EVENTO')
+        .set({ stato: 'errore', prossimo_tentativo: null })
+        .where(
+          'id_evento',
+          'in',
+          givenUp.map((item) => item.event.id_evento),
+        )
+        .where('stato', '=', 'da_inviare')
+        .execute();
+      const user = await trx
+        .selectFrom('UTENTE')
+        .select('id_utente')
+        .where('email', '=', SYSTEM_USER_EMAIL)
+        .executeTakeFirstOrThrow();
+      const payload = JSON.parse(first.event.payload) as { id_sede: number };
+      const range =
+        givenUp.length === 1
+          ? `evento ${first.event.id_evento}`
+          : `${givenUp.length} eventi (id da ${first.event.id_evento} a ${last.event.id_evento})`;
+      await openAnomaly(trx, {
+        tipo: ANOMALY_TYPE,
+        contesto: ANOMALY_CONTEXT,
+        idSede: payload.id_sede,
+        idUtente: user.id_utente,
+        descrizione: `Avviso CRM non consegnato: ${range} abbandonat${givenUp.length === 1 ? 'o' : 'i'} dopo oltre 24 ore di tentativi falliti. Ultimo errore: ${last.reason}`,
+      });
     });
   }
 }

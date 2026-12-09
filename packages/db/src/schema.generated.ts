@@ -385,6 +385,7 @@ export interface OUTBOX_EVENTO {
   destinazione: Generated<string>;
   ultimo_errore: string | null;
   inviato_il: string | null;
+  primo_fallimento_il: string | null;
 }
 
 export interface PARAMETRO_RIORDINO {
