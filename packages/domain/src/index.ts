@@ -1,5 +1,13 @@
 export const PACKAGE = '@nbwms/domain';
 export { type AnomalyInput, openAnomaly } from './anomalies.js';
+export {
+  CreateLocation,
+  GenerateLocations,
+  type GenerateLocationsResult,
+  ImportLocationsCsv,
+  type ImportLocationsResult,
+  UpdateLocation,
+} from './commands/locations.js';
 export type { MovementResult } from './commands/movement.js';
 export {
   ReleaseReservation,

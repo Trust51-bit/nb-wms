@@ -19,6 +19,20 @@ export {
 } from './permissions.js';
 export { QTY_TOLERANCE, roundQty } from './quantity.js';
 export {
+  type CreateLocationInput,
+  createLocationSchema,
+  type GenerateLocationsInput,
+  generateLocationsSchema,
+  type ImportLocationsCsvInput,
+  importLocationsCsvSchema,
+  LOCATION_TYPES,
+  type LocationType,
+  MAX_LOCATIONS_PER_CALL,
+  MAX_SHELF_NUMBER,
+  type UpdateLocationInput,
+  updateLocationSchema,
+} from './schemas/locations.js';
+export {
   type AdjustAuthorizedInput,
   adjustAuthorizedSchema,
   type BlockStockInput,
