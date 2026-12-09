@@ -12,6 +12,8 @@ import {
   type TokenSummary,
 } from './auth.js';
 import { ConfigError, loadConfig, type ServerConfig } from './config.js';
+import { OutboxWorker } from './outbox-worker.js';
+import { scheduleDaily } from './scheduler.js';
 import { startServer } from './server.js';
 
 // `nbwms` command line (design §Obiettivi 8): serve, token crea|revoca|elenco, verifica-saldi.
@@ -188,17 +190,45 @@ async function verifyBalances(db: Kysely<DB>, io: CliIo): Promise<number> {
 }
 
 async function serve(config: ServerConfig, io: CliIo): Promise<number> {
-  const server = await startServer(config);
+  let worker: OutboxWorker | undefined;
+  const server = await startServer(config, { onCommitted: () => worker?.wake() });
+  try {
+    worker = new OutboxWorker(server.db, config, undefined, undefined, {
+      onError: (error) => io.stderr(`Invio avvisi CRM fallito: ${errorMessage(error)}`),
+    });
+  } catch (error) {
+    await server.close();
+    throw error;
+  }
+  const outbox = worker;
+  outbox.start();
+  const reconcile = scheduleDaily(
+    config.reconcileAt,
+    () => verifyBalances(server.db, io).then(() => undefined),
+    undefined,
+    (error) => io.stderr(`Verifica saldi notturna fallita: ${errorMessage(error)}`),
+  );
   io.stdout(`NB WMS in ascolto su ${server.address}`);
+  if (config.crm.webhookUrl === undefined) {
+    io.stdout('Webhook CRM non configurato: gli avvisi restano in coda.');
+  }
   const stop = () => {
-    server.close().then(
-      () => process.exit(EXIT_OK),
-      () => process.exit(EXIT_FAILURE),
-    );
+    reconcile.stop();
+    outbox
+      .stop()
+      .then(() => server.close())
+      .then(
+        () => process.exit(EXIT_OK),
+        () => process.exit(EXIT_FAILURE),
+      );
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   return EXIT_OK;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function reportError(error: unknown, io: CliIo): number {

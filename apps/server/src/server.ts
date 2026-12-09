@@ -1,11 +1,14 @@
-import { migrateToLatest, openDatabase } from '@nbwms/db';
+import { type DB, migrateToLatest, openDatabase } from '@nbwms/db';
 import type { FastifyInstance } from 'fastify';
+import type { Kysely } from 'kysely';
 import { buildApp } from './app.js';
 import type { ServerConfig } from './config.js';
 
 export type RunningServer = {
   readonly app: FastifyInstance;
   readonly address: string;
+  /** The server's single database connection, shared with background workers. */
+  readonly db: Kysely<DB>;
   close(): Promise<void>;
 };
 
@@ -36,7 +39,7 @@ export async function startServer(
       await running.close();
       await handle.close();
     };
-    return { app: running, address, close };
+    return { app: running, address, db: handle.db, close };
   } catch (error) {
     await app?.close();
     await handle.close();
