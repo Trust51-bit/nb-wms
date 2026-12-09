@@ -6,10 +6,9 @@ Formato: `ID · Stato · Tema · Domanda / decisione · Predefinito · Blocca`
 
 | ID | Stato | Tema | Domanda o decisione | Predefinito | Blocca |
 |---|---|---|---|---|---|
-| D-01 | APERTA | Forma dell'app desktop | Interfaccia nel browser predefinito (più leggera, Node SEA) oppure finestra propria (Electron, più pesante)? | Browser + Node SEA | M7 |
 | D-02 | APERTA | Sedi | Il prototipo ha Centrale + 3 sedi; il committente parla di "3 magazzini di cui 1 centrale" e di negozi in altre sedi. Quante sedi con magazzino e quanti negozi senza magazzino? | 3 sedi con magazzino (1 centrale), configurabili | dati demo M7 |
-| D-03 | APERTA | Confine con il CRM | Il WMS legge anagrafiche e ordini dal database del CRM (stesso DB) o tramite API o import? Gli ordini ai fornitori generati dal riordino si scrivono nel CRM o nel WMS? | Stesso database in produzione; tabelle minime proprie nell'edizione desktop | M1 |
-| D-04 | APERTA | Schema di base | Serve `schema_crm_nb_computers.sql` (54 tabelle) per validare nomi e tipi e progettare la migrazione delle tabelle legacy. | Nomi ipotizzati in schema v3 | M8, e M1 per i nomi |
+| D-03 | APERTA (parziale) | Confine con il CRM | Deciso il 2026-12-09: il WMS ha il proprio database SQLite (C-28) e il CRM deve vedere le giacenze **in tempo reale** leggendole dal WMS. Da definire in M1: meccanismo (proposta: API REST di lettura + notifica immediata via `OUTBOX_EVENTO` verso un webhook del CRM; il CRM non apre il file SQLite) e dove si scrivono gli ordini ai fornitori del riordino. | API + eventi | M1 |
+| D-04 | APERTA | Schema di base | Serve `schema_crm_nb_computers.sql` (54 tabelle) per progettare la migrazione dei dati legacy. Le anagrafiche usano già nomi e colonne della demo CRM (T-04), quindi **non blocca più M1**. | Anagrafiche dalla demo CRM | M8 |
 | D-05 | APERTA | Volumi reali | Disponibili dati reali (DDT/giorno, articoli, ordini)? | Ipotesi di CONTEXT §4 | — |
 | D-06 | APERTA | Firma del codice | Il committente ha (o acquisterà) un Apple Developer ID e un certificato di firma per Windows? Senza firma il cliente vede blocchi e avvisi all'installazione. | Build non firmate con istruzioni di sblocco (solo test interni) | M7 |
 | D-07 | APERTA | Data obiettivo | Entro quando serve la prima versione utilizzabile? L'inventario di fine 2026 è a pochi giorni: realisticamente il modulo inventario sarà pronto per la scadenza infrannuale o per fine 2027. | Milestone in ordine CONTEXT §15 | pianificazione |
@@ -30,5 +29,23 @@ Formato: `ID · Stato · Tema · Domanda / decisione · Predefinito · Blocca`
 |---|---|---|---|
 | C-01…C-26 | 2026-12-09 | Vedi CONTEXT.md §2 | Risposte del committente |
 | T-01 | 2026-12-09 | Modello dati v3 sostituisce la v2; stati come VARCHAR+CHECK, niente ENUM | Proposta tecnica |
-| T-02 | 2026-12-09 | Database produzione: MySQL 8.4 LTS o MariaDB 10.11/11.4/11.8 LTS (10.6 e MySQL 8.0 sono a fine supporto nel 2026) | Verifica cicli di vita |
+| T-02 | 2026-12-09 | ~~Database produzione: MySQL 8.4 LTS o MariaDB 10.11/11.4/11.8 LTS~~ **Superata da C-28** | Verifica cicli di vita |
 | T-03 | 2026-12-09 | MCP secondo la specifica 2026-07-28 (stateless) con SDK ufficiale | Verifica specifica |
+| D-01 | 2026-12-09 | **App desktop con Tauri**: finestra propria con il motore web del sistema (WebKit su macOS, WebView2 su Windows); il server Node (eseguibile SEA, CONTEXT §13.2) gira come processo affiancato (*sidecar*) gestito da Tauri. Nessun Chromium incorporato. Conseguenze per M7: toolchain Rust in CI, due eseguibili da firmare (D-06), test e2e su WebKit e Chromium. Supera la scelta predefinita "browser" di CONTEXT §13.2. | Risposta del committente |
+| C-27 | 2026-12-09 | **Codici in maiuscolo**: seriali, barcode interni, EAN/GTIN, SSCC, codici articolo/fornitore/ubicazione, tracking e numeri di documento si normalizzano in maiuscolo (dopo `trim`) all'acquisizione; descrizioni, note e nomi restano testo libero. Il dato grezzo letto resta in `EVENTO_SCANSIONE`. Implementazione: `normalizeCode` in `packages/shared`. | Risposta del committente (opzione C) |
+| C-28 | 2026-12-09 | **Solo SQLite**, in tutte le installazioni, anche in produzione; nessun MySQL/MariaDB né migrazioni verso altri database previste. Supera: C-12 (parte database), T-02, CONTEXT §5.1 (colonna Server), §5.2 (dialetto MySQL), §5.4 (concorrenza MySQL), §14.8. | Risposta del committente |
+| T-04 | 2026-12-09 | **Modello dati**: lo schema v3 è l'unico modello del magazzino e sostituisce le tabelle di magazzino della demo CRM; le anagrafiche minime prendono nomi e colonne dalla demo CRM (le chiavi coincidono con quelle referenziate dalla v3); esclusi assemblaggio e tabelle solo commerciali. Dettaglio in `docs/db/MAPPATURA.md`. | Delega del committente |
+| T-05 | 2026-12-09 | `DECIMAL` della v3 → `REAL` in SQLite. I comandi di dominio (da M1) arrotondano le quantità e scrivono saldi come valori assoluti, mai `quantita = quantita + ?`, per evitare errori di virgola mobile. | Proposta tecnica |
+| T-06 | 2026-12-09 | Accesso a SQLite: dialect Kysely proprio su `node:sqlite` (Node 26.15). Transazioni `BEGIN IMMEDIATE`, serializzate dal nostro driver sull'unica connessione (al posto della coda interna di Kysely), che riconosce e blocca con errore l'uso dell'handle esterno dentro una transazione invece di restare fermo per sempre. Migrazioni in un'unica transazione: o tutte o nessuna. Parametri ammessi: null, testo, numeri finiti, bigint nel range sicuro, Uint8Array, booleani (→ 0/1) e Date valide (→ ISO); tutto il resto (undefined, oggetti, array, NaN) è rifiutato con `DB_INVALID_PARAMETER`, perché `node:sqlite` lo scriverebbe come NULL o nelle colonne sbagliate senza errore. | Proposta tecnica, verificata da test |
+
+## Dipendenze (E-04)
+
+| Pacchetto | Dove | Scopo | Licenza | Dimensione | Alternative scartate |
+|---|---|---|---|---|---|
+| `kysely` 0.29 | `@nbwms/db` (runtime) | query builder tipizzato e migrazioni (CONTEXT §5.2) | MIT | 3,4 MB installato (tipi inclusi), nessuna dipendenza; nel bundle finale solo la parte usata | SQL a mano (niente tipi), ORM (più pesanti) |
+| `typescript` 6 | sviluppo | linguaggio | Apache-2.0 | solo sviluppo | — |
+| `vitest` 4, `@vitest/coverage-v8` | sviluppo | test e copertura (CONTEXT §5.2) | MIT | solo sviluppo | `node:test` (meno strumenti per la copertura) |
+| `@biomejs/biome` 2 | sviluppo | lint e formattazione in un unico binario | MIT/Apache-2.0 | solo sviluppo | ESLint + Prettier (più pacchetti e configurazione) |
+| `@types/node` 26 | sviluppo | tipi di Node | MIT | solo sviluppo | — |
+
+Nessun addon nativo. `better-sqlite3` resta solo come fallback documentato, non installato.
