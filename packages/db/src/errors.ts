@@ -1,8 +1,13 @@
-/** SQLite extended result codes we name explicitly; others fall back to `SQLITE_<n>`. */
+/** SQLite result codes we name explicitly; an extended code falls back to its primary code. */
 const SQLITE_CODE_NAMES: Readonly<Record<number, string>> = {
   1: 'SQLITE_ERROR',
   5: 'SQLITE_BUSY',
   6: 'SQLITE_LOCKED',
+  8: 'SQLITE_READONLY',
+  10: 'SQLITE_IOERR',
+  11: 'SQLITE_CORRUPT',
+  13: 'SQLITE_FULL',
+  14: 'SQLITE_CANTOPEN',
   19: 'SQLITE_CONSTRAINT',
   26: 'SQLITE_NOTADB',
   275: 'SQLITE_CONSTRAINT_CHECK',
@@ -12,6 +17,8 @@ const SQLITE_CODE_NAMES: Readonly<Record<number, string>> = {
   1555: 'SQLITE_CONSTRAINT_PRIMARYKEY',
   2067: 'SQLITE_CONSTRAINT_UNIQUE',
 };
+
+const PRIMARY_CODE_MASK = 0xff;
 
 /** Error raised by the database layer. `code` is the SQLite extended code name when known. */
 export class DbError extends Error {
@@ -38,7 +45,10 @@ export function toDbError(error: unknown): DbError {
   const candidate = (error ?? {}) as NodeSqliteError;
   const message = typeof candidate.message === 'string' ? candidate.message : String(error);
   if (typeof candidate.errcode === 'number') {
-    const name = SQLITE_CODE_NAMES[candidate.errcode] ?? `SQLITE_${candidate.errcode}`;
+    const name =
+      SQLITE_CODE_NAMES[candidate.errcode] ??
+      SQLITE_CODE_NAMES[candidate.errcode & PRIMARY_CODE_MASK] ??
+      `SQLITE_${candidate.errcode}`;
     return new DbError(message, name, { cause: error });
   }
   const code = typeof candidate.code === 'string' ? candidate.code : 'DB_UNKNOWN';

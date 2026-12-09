@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { type Kysely, sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createKysely, DbError } from '../src/index.js';
+import { createKysely, DbError, toDbError } from '../src/index.js';
 
 interface TestDb {
   t: { id: number | null; a: string | null; b: number | null };
@@ -151,5 +151,29 @@ describe('createKysely on node:sqlite', () => {
     expect(error).toBeInstanceOf(DbError);
     expect((error as DbError).code).toBe(code);
     expect((error as DbError).message).toMatch(/constraint failed/i);
+  });
+
+  it('A3-M-9 keeps the real cause when SQLite already rolled the transaction back (disk full)', async () => {
+    // SQLITE_FULL and friends make SQLite roll back by itself: Kysely's own ROLLBACK then fails
+    // with "cannot rollback - no transaction is active", which used to hide the real error.
+    const failure = new Error('disco pieno (causa reale)');
+    const outcome = await db
+      .transaction()
+      .execute(async (trx) => {
+        await sql`rollback`.execute(trx);
+        throw failure;
+      })
+      .catch((error: unknown) => error);
+    expect(outcome).toBe(failure);
+  });
+
+  it('A3-I-5 names the SQLite codes behind open failures', () => {
+    const named = (errcode: number) => toDbError(Object.assign(new Error('x'), { errcode })).code;
+    expect(named(14)).toBe('SQLITE_CANTOPEN');
+    expect(named(26)).toBe('SQLITE_NOTADB');
+    expect(named(11)).toBe('SQLITE_CORRUPT');
+    expect(named(8)).toBe('SQLITE_READONLY');
+    expect(named(13)).toBe('SQLITE_FULL');
+    expect(named(3338)).toBe('SQLITE_IOERR'); // extended codes fall back to their primary code
   });
 });
