@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   adjustAuthorizedSchema,
+  codeText,
   createLocationSchema,
   generateLocationsSchema,
   normalizeCode,
@@ -204,5 +205,13 @@ describe('I-5 NFC normalization', () => {
   it('I-5 free text is stored NFC', () => {
     const r = adjust({ motivo: 'caffé corretto' });
     expect(r.success && r.data.motivo).toBe('caffé corretto');
+  });
+});
+
+describe('codeText length after normalization', () => {
+  it('measures the stored (normalized) code, not only the raw input', () => {
+    expect(codeText(4).safeParse('ßßßß').success).toBe(true);
+    expect(codeText(4).safeParse('ßßßßß').success).toBe(false);
+    expect(codeText(4).safeParse('abcde').success).toBe(false);
   });
 });

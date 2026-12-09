@@ -1,3 +1,4 @@
+import { normalizeCode } from '../codes.js';
 import { roundQty } from '../quantity.js';
 import { z } from '../zod.js';
 
@@ -37,7 +38,19 @@ export function boundedText(max: number) {
 }
 
 /** Same as `boundedText`, for code-like fields (the domain upper-cases them when storing). */
-export const codeText = (max: number = MAX_CODE_LENGTH) => boundedText(max);
+export const codeText = (max: number = MAX_CODE_LENGTH) =>
+  boundedText(max).refine((value) => storedCodeLength(value) <= max, CODE_TOO_LONG_MESSAGE);
+
+const CODE_TOO_LONG_MESSAGE = 'Codice troppo lungo dopo la normalizzazione';
+
+/** Length of the code once stored; unnormalizable input is left to the domain to reject. */
+function storedCodeLength(value: string): number {
+  try {
+    return normalizeCode(value).length;
+  } catch {
+    return value.length;
+  }
+}
 
 /** Canonical positive integer id (a safe integer: JSON numbers beyond 2^53 are refused). */
 export const positiveId = z.number().int().positive();
