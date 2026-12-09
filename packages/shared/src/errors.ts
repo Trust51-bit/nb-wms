@@ -18,6 +18,8 @@ export const ERROR_CODES = {
   NON_TROVATO: 'NON_TROVATO',
   RIGHE_IN_USO: 'RIGHE_IN_USO',
   IMPORT_NON_VALIDO: 'IMPORT_NON_VALIDO',
+  /** Unexpected server failure (HTTP 500): never raised by domain code. */
+  ERRORE_INTERNO: 'ERRORE_INTERNO',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
