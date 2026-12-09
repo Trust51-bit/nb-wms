@@ -507,4 +507,96 @@ describe('hardening: outbox (attack-2)', () => {
     await expect(worker.drain()).rejects.toThrow('boom from the loop');
     expect(a).toBeGreaterThan(0);
   });
+
+  describe('realistic outage across the 24 h boundary (attack-3 / final review)', () => {
+    const HOUR = 3_600_000;
+    const anomalies = () =>
+      db
+        .selectFrom('ANOMALIA')
+        .selectAll()
+        .where('tipo', '=', 'AVVISO_CRM_NON_CONSEGNATO')
+        .execute();
+    const attemptedIds = () => crm.received.map((r) => (JSON.parse(r.body) as { id: number }).id);
+
+    /** Drains once an hour for `hours` hours, like the 5 s poll would, only coarser. */
+    async function outage(
+      worker: OutboxWorker,
+      clock: ReturnType<typeof fakeClock>,
+      hours: number,
+    ): Promise<void> {
+      for (let h = 0; h < hours; h += 1) {
+        await worker.drain();
+        clock.advance(HOUR);
+      }
+    }
+
+    it('only the head of the queue is tried: later events start their own 24 h when they reach it', async () => {
+      crm.handler = (_req, res) => res.writeHead(503).end();
+      const a = await addEvent();
+      const b = await addEvent();
+      const c = await addEvent();
+      const { worker, clock } = makeWorker();
+
+      await outage(worker, clock, 24); // T0 .. T0+23h, the clock now reads T0+24h
+      expect(new Set(attemptedIds())).toEqual(new Set([a]));
+      expect((await eventRow(b)).primo_fallimento_il).toBeNull();
+      expect((await eventRow(b)).tentativi).toBe(0);
+
+      // Boundary: more than 24 h after A's first failure.
+      clock.advance(60_000);
+      await worker.drain();
+      const boundary = clock.now().toISOString();
+      expect((await eventRow(a)).stato).toBe('errore');
+      expect(await anomalies()).toHaveLength(1);
+      expect((await anomalies())[0]?.descrizione).toContain(`evento ${a}`);
+      // B was tried in the same round, but its 24 h start only now; C has not been tried at all.
+      const bRow = await eventRow(b);
+      expect(bRow.stato).toBe('da_inviare');
+      expect(bRow.primo_fallimento_il).toBe(boundary);
+      expect((await eventRow(c)).primo_fallimento_il).toBeNull();
+
+      // Another day of outage: B is given up (second anomaly, one per event), C starts its day.
+      await outage(worker, clock, 26);
+      expect((await eventRow(b)).stato).toBe('errore');
+      expect(await anomalies()).toHaveLength(2);
+      expect((await eventRow(c)).stato).toBe('da_inviare');
+      expect((await eventRow(c)).primo_fallimento_il).not.toBeNull();
+    });
+
+    it('events behind the head are not lost: they are delivered in order when the CRM returns', async () => {
+      crm.handler = (_req, res) => res.writeHead(503).end();
+      const a = await addEvent();
+      const b = await addEvent();
+      const c = await addEvent();
+      const { worker, clock } = makeWorker();
+      await outage(worker, clock, 26); // A is given up, B has started its own 24 h
+
+      crm.handler = (_req, res) => res.writeHead(200).end();
+      clock.advance(HOUR);
+      crm.received.length = 0;
+      await worker.drain();
+
+      expect((await eventRow(a)).stato).toBe('errore'); // the CRM resyncs from /disponibilita
+      expect((await eventRow(b)).stato).toBe('inviato');
+      expect((await eventRow(c)).stato).toBe('inviato');
+      expect(attemptedIds()).toEqual([b, c]);
+    });
+
+    it('a newer snapshot for the head pair replaces it and the 24 h start again from the new head', async () => {
+      crm.handler = (_req, res) => res.writeHead(503).end();
+      const a = await addEvent({ idArticolo: 501 });
+      const { worker, clock } = makeWorker();
+      await worker.drain(); // A fails: primo_fallimento_il = T0
+      clock.advance(2 * HOUR);
+      const newer = await addEvent({ idArticolo: 501, fisica: 9 });
+
+      await worker.drain();
+
+      expect((await eventRow(a)).stato).toBe('scartato');
+      const row = await eventRow(newer);
+      expect(row.stato).toBe('da_inviare');
+      expect(row.primo_fallimento_il).toBe(clock.now().toISOString());
+      expect(await anomalies()).toHaveLength(0);
+    });
+  });
 });
