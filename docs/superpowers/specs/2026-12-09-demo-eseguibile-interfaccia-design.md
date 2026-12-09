@@ -12,7 +12,8 @@ Il gruppo (6 studenti) deve consegnare NB WMS a un professore che lo proverà ce
 |---|---|
 | Forma | Eseguibile unico per sistema (Windows, macOS, Linux) con Node incorporato; nella consegna anche script di avvio di riserva per chi ha Node 26 |
 | Interfaccia | Tutte le funzioni di M1 (proposta A, scelta lasciata a Claude) |
-| Consegna | 6 zip identiche, una per studente, nome `nb-wms <Nome Cognome>` |
+| Consegna | 6 zip identiche, una per studente, nome `nb-wms <Nome Cognome>`; ogni zip contiene tutto il necessario (eseguibili dei tre sistemi, sorgenti, script di riserva, README) |
+| Avvisi di avvio | Nessun certificato a pagamento. Firma ad-hoc su macOS (evita "app danneggiata"); smoke test in CI che avvia ogni eseguibile sui tre sistemi; README con i passaggi esatti per superare una volta l'avviso di macOS ("Apri comunque") e di Windows SmartScreen ("Esegui comunque"); script di riserva per chi ha Node 26 |
 
 ## Obiettivi
 
@@ -91,3 +92,14 @@ Ricezione merce, prelievo, inventario, etichette, terminali PWA offline (M2+); a
 ## Cosa resta a chi costruisce
 
 Struttura dei componenti React, routing (nessuna libreria di routing: hash router minimale), dettagli grafici entro lo stile descritto, nomi dei file.
+
+## Scelte di dettaglio (decise da Claude dopo la verifica del costruttore)
+
+1. **Costruzione e consegna.** GitHub Actions già attivo sul repo (`.github/workflows/ci.yml`). Nuovo job `eseguibili` su `windows-latest` (x64), `macos-latest` (arm64), un runner macOS Intel se disponibile (altrimenti il Mac Intel usa gli script di riserva, scritto nel README), `ubuntu-latest` (x64). Firma ad-hoc con `codesign --sign -` (non serve certificato). Le 6 zip le assembla Claude in locale scaricando gli artefatti con `gh run download`, in `/Users/simonefanelli/NBComputers/consegna/`.
+2. **Letture nuove, lato server.** Filtri e ricerca sono parametri del server, non finti sul client: `GET /api/v1/cruscotto`, `GET /api/v1/anagrafiche/{articoli|sedi|clienti|fornitori|ordini}` (+ `/ordini/:id` con righe), `GET /api/v1/anomalie`, `GET /api/v1/sistema` (outbox: in coda, in errore, ultimo errore; versione; percorso db solo per amministratore). Movimenti: filtri articolo, ubicazione, causale, periodo. Giacenze: ricerca per codice/descrizione articolo. Paginazione a cursore (già scelta per l'API) con "carica altri" nell'interfaccia.
+3. **Ruoli.** Lettura per tutti i ruoli autenticati; scrittura secondo `COMMAND_PERMISSIONS`; schermata Sistema e gestione token solo amministratore, con nuove API `POST /api/v1/token` e `POST /api/v1/token/:id/revoca` (stessa logica della CLI). Utenti demo anche per `logistica` (`logistica` / `demo`). Le azioni non permesse non compaiono; se chiamate comunque, 403.
+4. **Origin.** Una richiesta con `Origin` uguale all'host della richiesta stessa (`http://127.0.0.1:<porta>` o `http://localhost:<porta>`) è sempre ammessa; le altre origini solo se in `allowedOrigins`.
+5. **Idempotenza e azioni sensibili.** Chiave nell'header `Idempotency-Key`, già supportato. Storno e rettifica chiedono motivo e conferma; nessun secondo utente ("secondo ruolo" significava "a seconda del ruolo").
+6. **Dove sta il codice.** Interfaccia in `apps/web`; comando `nbwms demo`, dati demo e apertura del browser in `apps/server`; bundle esbuild e costruzione SEA in `apps/desktop` (il launcher del CONTEXT), con un punto d'ingresso proprio, senza gli hook di type stripping.
+7. **Dati demo.** Tutto tramite i comandi (`UpsertMasterData`, `CreateLocation`/`GenerateLocations`, `AdjustAuthorized`, `MoveStock`, `BlockStock`, `Reserve`). Unica eccezione dichiarata: gli esemplari con seriale (`UNITA_PRODOTTO`) non hanno ancora un comando di creazione (arriva con la ricezione, M2), quindi il modulo demo li inserisce direttamente e poi ne carica la giacenza con i comandi.
+8. **Grafica.** Testi italiani centralizzati in un unico modulo. Schermo minimo 1280×720, utilizzabile fino a 1024 px. Revisione visiva con screenshot di ogni schermata (chiaro e scuro) prima della consegna.

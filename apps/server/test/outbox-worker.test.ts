@@ -3,8 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { type DatabaseHandle, type DB, migrateToLatest, openDatabase } from '@nbwms/db';
 import type { Kysely } from 'kysely';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OutboxWorker, signPayload } from '../src/outbox-worker.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BATCH_SIZE, OutboxWorker, purgeOutbox, signPayload } from '../src/outbox-worker.js';
 
 const SECRET = 'segreto-di-prova';
 const T0 = new Date('2026-03-10T10:00:00.000Z');
@@ -74,12 +74,23 @@ afterEach(async () => {
   await handle.close();
 });
 
-async function addEvent(overrides: { creato_il?: string } = {}): Promise<number> {
+let articleCounter = 0;
+
+/** Each event is for its own article unless `idArticolo` is given (coalescing is per pair). */
+async function addEvent(
+  overrides: { creato_il?: string; idArticolo?: number; fisica?: number } = {},
+): Promise<number> {
+  articleCounter += 1;
   const row = await db
     .insertInto('OUTBOX_EVENTO')
     .values({
       tipo: 'stock.cambiato',
-      payload: JSON.stringify({ id_articolo: 1, id_sede: siteId, fisica: 5, disponibile: 5 }),
+      payload: JSON.stringify({
+        id_articolo: overrides.idArticolo ?? 1000 + articleCounter,
+        id_sede: siteId,
+        fisica: overrides.fisica ?? 5,
+        disponibile: 5,
+      }),
       ...(overrides.creato_il === undefined ? {} : { creato_il: overrides.creato_il }),
     })
     .returning('id_evento')
@@ -360,5 +371,140 @@ describe('OutboxWorker', () => {
     await new Promise((r) => setTimeout(r, 30));
     await worker.stop();
     expect((await eventRow(id)).stato).toBe('inviato');
+  });
+});
+
+describe('hardening: outbox (attack-2)', () => {
+  const stateOf = async (id: number) => (await eventRow(id)).stato;
+
+  it('A2-I4 keeps draining full batches without waiting for the next poll', async () => {
+    const total = BATCH_SIZE * 2 + 30;
+    await db
+      .insertInto('OUTBOX_EVENTO')
+      .values(
+        Array.from({ length: total }, (_, i) => ({
+          tipo: 'stock.cambiato',
+          payload: JSON.stringify({ id_articolo: 5000 + i, id_sede: siteId, fisica: 1 }),
+        })),
+      )
+      .execute();
+    const { worker } = makeWorker();
+
+    expect(await worker.drain()).toBe(total);
+    expect(crm.received).toHaveLength(total);
+  });
+
+  it('A2-I4 coalesces older due snapshots of the same pair: only the latest is sent', async () => {
+    const old1 = await addEvent({ idArticolo: 7, fisica: 1 });
+    const old2 = await addEvent({ idArticolo: 7, fisica: 2 });
+    const other = await addEvent({ idArticolo: 8, fisica: 9 });
+    const latest = await addEvent({ idArticolo: 7, fisica: 3 });
+    const { worker } = makeWorker();
+
+    expect(await worker.drain()).toBe(2);
+
+    expect(crm.received.map((r) => JSON.parse(r.body).id)).toEqual([other, latest]);
+    expect(await stateOf(old1)).toBe('scartato');
+    expect(await stateOf(old2)).toBe('scartato');
+    expect(await stateOf(latest)).toBe('inviato');
+  });
+
+  it('A2-I4 coalescing also bounds the queue when no webhook is configured', async () => {
+    const first = await addEvent({ idArticolo: 7 });
+    const second = await addEvent({ idArticolo: 7 });
+    const { worker } = makeWorker(fakeClock(T0), 2_000, null);
+
+    await worker.drain();
+
+    expect(await stateOf(first)).toBe('scartato');
+    expect(await stateOf(second)).toBe('da_inviare');
+  });
+
+  it('A2-M5 never sends a newer event while an earlier one waits for its retry', async () => {
+    crm.handler = (_req, res, n) => res.writeHead(n === 1 ? 500 : 200).end();
+    const first = await addEvent();
+    const { worker, clock } = makeWorker();
+    await worker.drain(); // first fails, backoff 10 s
+    const later = await addEvent();
+
+    expect(await worker.drain()).toBe(0);
+    expect(crm.received).toHaveLength(1);
+    expect(await stateOf(later)).toBe('da_inviare');
+
+    clock.advance(10_000);
+    expect(await worker.drain()).toBe(2);
+    expect(crm.received.map((r) => JSON.parse(r.body).id)).toEqual([first, first, later]);
+  });
+
+  it('A2-M5 a failed head that a newer snapshot supersedes is discarded, not retried', async () => {
+    crm.handler = (_req, res, n) => res.writeHead(n === 1 ? 500 : 200).end();
+    const head = await addEvent({ idArticolo: 4 });
+    const { worker, clock } = makeWorker();
+    await worker.drain();
+    const newer = await addEvent({ idArticolo: 4 });
+    clock.advance(10_000);
+
+    expect(await worker.drain()).toBe(1);
+
+    expect(await stateOf(head)).toBe('scartato');
+    expect(await stateOf(newer)).toBe('inviato');
+  });
+
+  it('A2-I4 purgeOutbox removes inviato and scartato events older than 30 days only', async () => {
+    const day = 86_400_000;
+    const oldSent = await addEvent();
+    const recentSent = await addEvent();
+    const oldDiscarded = await addEvent({
+      creato_il: new Date(T0.getTime() - 40 * day).toISOString(),
+    });
+    const oldPending = await addEvent({
+      creato_il: new Date(T0.getTime() - 40 * day).toISOString(),
+    });
+    const oldFailed = await addEvent({
+      creato_il: new Date(T0.getTime() - 40 * day).toISOString(),
+    });
+    const set = (id: number, values: Record<string, unknown>) =>
+      db.updateTable('OUTBOX_EVENTO').set(values).where('id_evento', '=', id).execute();
+    await set(oldSent, {
+      stato: 'inviato',
+      inviato_il: new Date(T0.getTime() - 31 * day).toISOString(),
+    });
+    await set(recentSent, {
+      stato: 'inviato',
+      inviato_il: new Date(T0.getTime() - 5 * day).toISOString(),
+    });
+    await set(oldDiscarded, { stato: 'scartato' });
+    await set(oldFailed, { stato: 'errore' });
+
+    const removed = await purgeOutbox(db, T0);
+
+    expect(removed).toBe(2);
+    const left = (await db.selectFrom('OUTBOX_EVENTO').select('id_evento').execute()).map(
+      (r) => r.id_evento,
+    );
+    expect(left.sort()).toEqual([recentSent, oldPending, oldFailed].sort());
+  });
+
+  it('A2-M5 an error in the send loop is not masked by a failing abandon()', async () => {
+    crm.handler = (_req, res) => res.writeHead(500).end();
+    const a = await addEvent();
+    await addEvent();
+    const longAgo = new Date(T0.getTime() - 30 * 3_600_000).toISOString();
+    await db.updateTable('OUTBOX_EVENTO').set({ primo_fallimento_il: longAgo }).execute();
+    const { worker } = makeWorker();
+    const internals = worker as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const realMarkFailed = internals.markFailed?.bind(worker) as (
+      ...a: unknown[]
+    ) => Promise<unknown>;
+    let calls = 0;
+    vi.spyOn(internals, 'markFailed').mockImplementation(async (...args) => {
+      calls += 1;
+      if (calls === 2) throw new Error('boom from the loop');
+      return realMarkFailed(...args);
+    });
+    vi.spyOn(internals, 'abandon').mockRejectedValue(new Error('abandon failed'));
+
+    await expect(worker.drain()).rejects.toThrow('boom from the loop');
+    expect(a).toBeGreaterThan(0);
   });
 });

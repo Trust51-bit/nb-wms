@@ -1,11 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { type DB, SYSTEM_USER_EMAIL } from '@nbwms/db';
-import { openAnomaly } from '@nbwms/domain';
-import type { Kysely, Selectable } from 'kysely';
+import { openAnomaly, STOCK_CHANGED_EVENT } from '@nbwms/domain';
+import { type Kysely, type Selectable, sql } from 'kysely';
 import { ConfigError, type ServerConfig } from './config.js';
 
 // Outbox worker (design §Scelte tecniche "Outbox", "Firma avvisi"): delivers OUTBOX_EVENTO rows to
-// the CRM webhook, in id order, signed with HMAC-SHA256. No transaction is ever held open across
+// the CRM webhook, in id order, signed with HMAC-SHA256. Events are absolute snapshots, so
+// before sending, older due snapshots of the same (article, site) are discarded ('scartato').
+// Strict order: nothing is sent while the oldest pending event waits for its retry. No transaction is ever held open across
 // the network call: read the due batch, send, then update each row in its own short transaction.
 
 export type Clock = { now(): Date };
@@ -16,6 +18,10 @@ export const POLL_INTERVAL_MS = 5_000;
 export const BATCH_SIZE = 100;
 export const GIVE_UP_AFTER_MS = 24 * 3_600_000;
 const MAX_ERROR_LENGTH = 500;
+/** Sent and discarded events are kept this long, then purged by the nightly job. */
+export const OUTBOX_RETENTION_DAYS = 30;
+const PURGE_CHUNK = 5_000;
+const DAY_MS = 86_400_000;
 /** Wait after failure n (1-based); the last value repeats. */
 const BACKOFF_SECONDS = [10, 60, 300, 1_800, 3_600] as const;
 const ANOMALY_TYPE = 'AVVISO_CRM_NON_CONSEGNATO';
@@ -36,6 +42,7 @@ export class OutboxWorker {
   private rerun = false;
   private timer: NodeJS.Timeout | undefined;
   private started = false;
+  private stopped = false;
   private readonly pollMs: number;
   private readonly onError: (error: unknown) => void;
   // Explicit fields: parameter properties are not erasable syntax (Node type stripping).
@@ -69,6 +76,7 @@ export class OutboxWorker {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.stopped = false;
     this.timer = setInterval(() => this.wake(), this.pollMs);
     this.timer.unref();
     this.wake();
@@ -83,6 +91,7 @@ export class OutboxWorker {
   /** Stops polling and waits for the drain in flight. */
   async stop(): Promise<void> {
     this.started = false;
+    this.stopped = true;
     clearInterval(this.timer);
     this.timer = undefined;
     await this.running?.catch(() => {});
@@ -103,48 +112,84 @@ export class OutboxWorker {
 
   private async drainLoop(): Promise<number> {
     let delivered = 0;
-    do {
+    for (;;) {
       this.rerun = false;
-      delivered += await this.drainBatch();
-    } while (this.rerun && this.started);
-    return delivered;
+      const batch = await this.drainBatch();
+      delivered += batch.delivered;
+      // A full batch means more may be due: go on at once instead of waiting for the next poll.
+      if (batch.full && !this.stopped) continue;
+      if (this.rerun && this.started) continue;
+      return delivered;
+    }
   }
 
-  private async drainBatch(): Promise<number> {
+  /** Coalesces, then sends the due events in id order until the first failure. */
+  private async drainBatch(): Promise<{ delivered: number; full: boolean }> {
+    const now = this.clock.now().toISOString();
+    await this.discardSupersededSnapshots(now);
     const { webhookUrl, webhookSecret } = this.config.crm;
-    if (webhookUrl === undefined || webhookSecret === undefined) return 0;
-    const due = await this.db
+    if (webhookUrl === undefined || webhookSecret === undefined) {
+      return { delivered: 0, full: false };
+    }
+    const pending = await this.db
       .selectFrom('OUTBOX_EVENTO')
       .selectAll()
       .where('stato', '=', 'da_inviare')
-      .where((eb) =>
-        eb.or([
-          eb('prossimo_tentativo', 'is', null),
-          eb('prossimo_tentativo', '<=', this.clock.now().toISOString()),
-        ]),
-      )
       .orderBy('id_evento')
       .limit(BATCH_SIZE)
       .execute();
+    // Strict order: the first event not due yet (waiting for its retry) holds back every later one.
+    const waiting = pending.findIndex(
+      (e) => e.prossimo_tentativo !== null && e.prossimo_tentativo > now,
+    );
+    const due = waiting === -1 ? pending : pending.slice(0, waiting);
 
     let delivered = 0;
+    let interrupted = false;
     const givenUp: GivenUp[] = [];
+    let failure: { error: unknown } | undefined;
     try {
       for (const event of due) {
-        const failure = await this.send(event, webhookUrl, webhookSecret);
-        if (failure === null) {
+        const reason = await this.send(event, webhookUrl, webhookSecret);
+        if (reason === null) {
           await this.markSent(event);
           delivered += 1;
           continue;
         }
-        const abandoned = await this.markFailed(event, failure);
-        if (abandoned === null) break; // keep CRM ordering: later events wait for this one
+        const abandoned = await this.markFailed(event, reason);
+        if (abandoned === null) {
+          interrupted = true; // keep CRM ordering: later events wait for this one
+          break;
+        }
         givenUp.push(abandoned);
       }
-    } finally {
-      await this.abandon(givenUp);
+    } catch (error) {
+      failure = { error };
     }
-    return delivered;
+    try {
+      await this.abandon(givenUp);
+    } catch (error) {
+      if (failure === undefined) failure = { error };
+      else this.onError(error); // the first error is the one thrown; do not lose this one
+    }
+    if (failure !== undefined) throw failure.error;
+    return { delivered, full: !interrupted && waiting === -1 && pending.length === BATCH_SIZE };
+  }
+
+  /**
+   * Events are absolute snapshots: of the due `stock.cambiato` events of one (article, site)
+   * only the newest is worth sending. The older ones become 'scartato'.
+   */
+  private async discardSupersededSnapshots(now: string): Promise<void> {
+    const isDue = sql`(prossimo_tentativo IS NULL OR prossimo_tentativo <= ${now})`;
+    const pair = sql`json_extract(payload, '$.id_articolo'), json_extract(payload, '$.id_sede')`;
+    await sql`
+      UPDATE OUTBOX_EVENTO SET stato = 'scartato'
+       WHERE stato = 'da_inviare' AND tipo = ${STOCK_CHANGED_EVENT} AND ${isDue}
+         AND id_evento NOT IN (
+           SELECT MAX(id_evento) FROM OUTBOX_EVENTO
+            WHERE stato = 'da_inviare' AND tipo = ${STOCK_CHANGED_EVENT} AND ${isDue}
+            GROUP BY ${pair})`.execute(this.db);
   }
 
   /** Returns null on success, otherwise a short failure reason (never contains the secret). */
@@ -266,4 +311,23 @@ function describeError(error: unknown, secret: string): string {
   const message = error instanceof Error ? error.message : String(error);
   const text = cause === '' ? message : `${message}: ${cause}`;
   return text.split(secret).join('***').slice(0, MAX_ERROR_LENGTH);
+}
+
+/**
+ * Nightly cleanup: deletes `inviato` and `scartato` events older than 30 days (`errore` and
+ * pending events are never touched). Returns the number of deleted rows.
+ */
+export async function purgeOutbox(db: Kysely<DB>, now: Date = new Date()): Promise<number> {
+  const limit = new Date(now.getTime() - OUTBOX_RETENTION_DAYS * DAY_MS).toISOString();
+  let total = 0;
+  for (;;) {
+    const result = await sql`
+      DELETE FROM OUTBOX_EVENTO WHERE id_evento IN (
+        SELECT id_evento FROM OUTBOX_EVENTO
+         WHERE stato IN ('inviato', 'scartato') AND COALESCE(inviato_il, creato_il) < ${limit}
+         LIMIT ${PURGE_CHUNK})`.execute(db);
+    const removed = Number(result.numAffectedRows ?? 0);
+    total += removed;
+    if (removed < PURGE_CHUNK) return total;
+  }
 }

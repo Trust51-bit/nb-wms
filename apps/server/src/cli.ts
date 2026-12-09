@@ -12,7 +12,7 @@ import {
   type TokenSummary,
 } from './auth.js';
 import { ConfigError, loadConfig, type ServerConfig } from './config.js';
-import { OutboxWorker } from './outbox-worker.js';
+import { OutboxWorker, purgeOutbox } from './outbox-worker.js';
 import { scheduleDaily } from './scheduler.js';
 import { startServer } from './server.js';
 
@@ -204,7 +204,10 @@ async function serve(config: ServerConfig, io: CliIo): Promise<number> {
   outbox.start();
   const reconcile = scheduleDaily(
     config.reconcileAt,
-    () => verifyBalances(server.db, io).then(() => undefined),
+    () =>
+      verifyBalances(server.db, io)
+        .then(() => purgeOutbox(server.db))
+        .then(() => undefined),
     undefined,
     (error) => io.stderr(`Verifica saldi notturna fallita: ${errorMessage(error)}`),
   );
