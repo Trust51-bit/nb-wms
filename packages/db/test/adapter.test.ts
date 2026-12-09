@@ -1,13 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
-import { Kysely, sql } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DbError, NodeSqliteDialect } from '../src/index.js';
+import { createKysely, DbError } from '../src/index.js';
 
 interface TestDb {
   t: { id: number | null; a: string | null; b: number | null };
 }
 
-describe('NodeSqliteDialect', () => {
+describe('createKysely on node:sqlite', () => {
   let raw: DatabaseSync;
   let db: Kysely<TestDb>;
 
@@ -17,7 +17,7 @@ describe('NodeSqliteDialect', () => {
       CREATE TABLE p (id INTEGER PRIMARY KEY);
       CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT UNIQUE, b INTEGER CHECK (b IS NULL OR b >= 0),
                       p INTEGER REFERENCES p(id));`);
-    db = new Kysely<TestDb>({ dialect: new NodeSqliteDialect({ database: raw }) });
+    db = createKysely<TestDb>(raw);
   });
 
   afterEach(async () => {
@@ -55,6 +55,43 @@ describe('NodeSqliteDialect', () => {
   it('rejects an undefined parameter instead of writing NULL', async () => {
     await expect(sql`select ${undefined} as u`.execute(db)).rejects.toThrow(DbError);
     await expect(sql`select ${undefined} as u`.execute(db)).rejects.toThrow(/undefined/);
+  });
+
+  it.each([
+    ['a plain object', {}],
+    ['an array', [1, 2]],
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['an invalid Date', new Date('not a date')],
+    ['a bigint beyond 2^53', 2n ** 60n],
+  ])('rejects %s as a parameter with DB_INVALID_PARAMETER', async (_label, value) => {
+    const error = await sql`insert into t (a, b) values (${value}, ${2})`
+      .execute(db)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DbError);
+    expect((error as DbError).code).toBe('DB_INVALID_PARAMETER');
+    expect((error as DbError).message).toContain('#1');
+    expect(await db.selectFrom('t').selectAll().execute()).toEqual([]);
+  });
+
+  it('accepts a safe bigint and a Uint8Array', async () => {
+    const row = await sql<{
+      n: number;
+      len: number;
+    }>`select ${123n} as n, length(${new Uint8Array([1, 2, 3])}) as len`.execute(db);
+    expect(row.rows[0]).toEqual({ n: 123, len: 3 });
+  });
+
+  it('fails fast instead of hanging when the outer handle is used inside a transaction', async () => {
+    const outcome = await db
+      .transaction()
+      .execute(async () => {
+        await db.selectFrom('t').selectAll().execute();
+      })
+      .catch((e: unknown) => e);
+    expect(outcome).toBeInstanceOf(DbError);
+    expect((outcome as DbError).code).toBe('DB_REENTRANT_CONNECTION');
+    expect(await db.selectFrom('t').selectAll().execute()).toEqual([]);
   });
 
   it('rolls back a failing transaction', async () => {

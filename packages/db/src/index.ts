@@ -1,5 +1,5 @@
 export const PACKAGE = '@nbwms/db';
-export { NodeSqliteDialect, type NodeSqliteDialectConfig } from './dialect.js';
+export { createKysely, NodeSqliteDialect, type NodeSqliteDialectConfig } from './dialect.js';
 export { DbError, toDbError } from './errors.js';
 export { generateTypes } from './gen-types.js';
 export { MigrationError, migrateToLatest } from './migrate.js';
