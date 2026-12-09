@@ -1,6 +1,6 @@
 import { type DB, SYSTEM_USER_EMAIL } from '@nbwms/db';
 import { QTY_TOLERANCE, roundQty } from '@nbwms/shared';
-import type { Kysely, Transaction } from 'kysely';
+import { type Kysely, sql, type Transaction } from 'kysely';
 import { openAnomaly } from '../anomalies.js';
 
 // Nightly check (S22): the balance of every (article, location, state) must equal the sum
@@ -50,40 +50,32 @@ export async function reconcileBalances(
 
 type Entry = { key: Key; quantita: number };
 
-/** Σ movements into (location, state) minus Σ movements out of it. */
+/**
+ * Σ movements into (location, state) minus Σ movements out of it, aggregated by the database
+ * (UNION ALL of the "+" and "−" sides) so the ledger is never loaded into memory.
+ */
 async function expectedBalances(trx: Transaction<DB>): Promise<Entry[]> {
-  const movements = await trx
-    .selectFrom('MOVIMENTO_STOCK')
-    .select([
-      'id_articolo',
-      'quantita',
-      'id_ubicazione_da',
-      'stato_da',
-      'id_ubicazione_a',
-      'stato_a',
-    ])
-    .execute();
-  const totals = new Map<string, Entry>();
-  const add = (key: Key, delta: number) => {
-    const id = keyOf(key);
-    const current = totals.get(id);
-    totals.set(id, { key, quantita: (current?.quantita ?? 0) + delta });
-  };
-  for (const m of movements) {
-    if (m.id_ubicazione_a !== null && m.stato_a !== null) {
-      add(
-        { idArticolo: m.id_articolo, idUbicazione: m.id_ubicazione_a, stato: m.stato_a },
-        m.quantita,
-      );
-    }
-    if (m.id_ubicazione_da !== null && m.stato_da !== null) {
-      add(
-        { idArticolo: m.id_articolo, idUbicazione: m.id_ubicazione_da, stato: m.stato_da },
-        -m.quantita,
-      );
-    }
-  }
-  return [...totals.values()];
+  const { rows } = await sql<{
+    id_articolo: number;
+    id_ubicazione: number;
+    stato: string;
+    quantita: number;
+  }>`
+    SELECT id_articolo, id_ubicazione, stato, SUM(delta) AS quantita
+    FROM (
+      SELECT id_articolo, id_ubicazione_a AS id_ubicazione, stato_a AS stato, quantita AS delta
+        FROM MOVIMENTO_STOCK
+       WHERE id_ubicazione_a IS NOT NULL AND stato_a IS NOT NULL
+      UNION ALL
+      SELECT id_articolo, id_ubicazione_da AS id_ubicazione, stato_da AS stato, -quantita AS delta
+        FROM MOVIMENTO_STOCK
+       WHERE id_ubicazione_da IS NOT NULL AND stato_da IS NOT NULL
+    )
+    GROUP BY id_articolo, id_ubicazione, stato`.execute(trx);
+  return rows.map((r) => ({
+    key: { idArticolo: r.id_articolo, idUbicazione: r.id_ubicazione, stato: r.stato },
+    quantita: r.quantita,
+  }));
 }
 
 async function actualBalances(trx: Transaction<DB>): Promise<Entry[]> {
