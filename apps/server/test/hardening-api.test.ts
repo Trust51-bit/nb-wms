@@ -215,6 +215,11 @@ describe('A2-I3 keyset pagination of giacenze and disponibilita', () => {
     expect((await get('/api/v1/giacenze?cursore=abc')).statusCode).toBe(400);
     expect((await get('/api/v1/disponibilita?cursore=1.x')).statusCode).toBe(400);
   });
+  it('A2-I3 a cursor with ids beyond the safe integer range is 400', async () => {
+    const unsafe = '9999999999999999';
+    expect((await get(`/api/v1/giacenze?cursore=${unsafe}.1.disponibile`)).statusCode).toBe(400);
+    expect((await get(`/api/v1/disponibilita?cursore=1.${unsafe}`)).statusCode).toBe(400);
+  });
   it('A2-I3 disponibilita pages by (id_articolo, id_sede)', async () => {
     await seedStock(ctx.db, ctx.articleId, ctx.otherShelf, 2);
     const first = (await get('/api/v1/disponibilita?limite=1')).json();

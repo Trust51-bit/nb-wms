@@ -43,14 +43,22 @@ const stockCursor = z
   .transform((value): StockCursor => {
     const [a = '', u = '', stato = ''] = value.split('.');
     return { idArticolo: Number(a), idUbicazione: Number(u), stato };
-  });
+  })
+  .refine(
+    (c) => Number.isSafeInteger(c.idArticolo) && Number.isSafeInteger(c.idUbicazione),
+    cursorMessage,
+  );
 const availabilityCursor = z
   .string()
   .regex(AVAILABILITY_CURSOR, cursorMessage)
   .transform((value): AvailabilityCursor => {
     const [a = '', sede = ''] = value.split('.');
     return { idArticolo: Number(a), idSede: Number(sede) };
-  });
+  })
+  .refine(
+    (c) => Number.isSafeInteger(c.idArticolo) && Number.isSafeInteger(c.idSede),
+    cursorMessage,
+  );
 
 export const stockQuery = z.strictObject({
   id_articolo: id.optional(),
