@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { migrateToLatest, openDatabase } from '@nbwms/db';
 import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type CliIo, main } from '../src/cli.js';
+import { type CliIo, main, runNightlyJobs } from '../src/cli.js';
 
 let dir: string;
 let dbPath: string;
@@ -265,5 +265,48 @@ describe('hardening: closed output (attack-3 I-1)', () => {
     const res = await run(['token', 'elenco'], {}, { outputFailed: () => true });
     expect(res.code).toBe(1);
     expect(res.err).toMatch(/output/i);
+  });
+});
+
+describe('nightly jobs', () => {
+  const db = {} as never;
+  const makeIo = () => {
+    const err: string[] = [];
+    return {
+      err,
+      io: { stdout: () => {}, stderr: (m: string) => err.push(m) } as unknown as CliIo,
+    };
+  };
+
+  it('purge still runs when the balance check fails, and the failure is reported', async () => {
+    const { io, err } = makeIo();
+    let purged = 0;
+    await runNightlyJobs(db, io, {
+      verify: async () => {
+        throw new Error('saldi rotti');
+      },
+      purge: async () => {
+        purged += 1;
+        return 0;
+      },
+    });
+    expect(purged).toBe(1);
+    expect(err.join('\n')).toContain('saldi rotti');
+  });
+
+  it('balance check still runs when the purge fails, and the failure is reported', async () => {
+    const { io, err } = makeIo();
+    let verified = 0;
+    await runNightlyJobs(db, io, {
+      verify: async () => {
+        verified += 1;
+        return 0;
+      },
+      purge: async () => {
+        throw new Error('pulizia rotta');
+      },
+    });
+    expect(verified).toBe(1);
+    expect(err.join('\n')).toContain('pulizia rotta');
   });
 });

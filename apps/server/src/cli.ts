@@ -316,6 +316,29 @@ function describeToken(token: TokenSummary): string {
   return `${token.id_token}\t${token.nome}\t${token.tipo}\t${token.ambiti.join(',')}\t${scadenza}\t${stato}`;
 }
 
+type NightlyJobs = {
+  verify: (db: Kysely<DB>, io: CliIo) => Promise<number>;
+  purge: (db: Kysely<DB>) => Promise<number>;
+};
+
+/** Runs the nightly jobs independently: one failing is reported and does not skip the other. */
+export async function runNightlyJobs(
+  db: Kysely<DB>,
+  io: CliIo,
+  jobs: NightlyJobs = { verify: verifyBalances, purge: purgeOutbox },
+): Promise<void> {
+  try {
+    await jobs.verify(db, io);
+  } catch (error) {
+    io.stderr(`Verifica saldi notturna fallita: ${errorMessage(error)}`);
+  }
+  try {
+    await jobs.purge(db);
+  } catch (error) {
+    io.stderr(`Pulizia notturna avvisi fallita: ${errorMessage(error)}`);
+  }
+}
+
 async function verifyBalances(db: Kysely<DB>, io: CliIo): Promise<number> {
   const report = await reconcileBalances(db);
   if (report.divergent.length === 0) {
@@ -367,10 +390,7 @@ async function serve(config: ServerConfig, io: CliIo): Promise<number> {
   outbox.start();
   const reconcile = scheduleDaily(
     config.reconcileAt,
-    () =>
-      verifyBalances(server.db, io)
-        .then(() => purgeOutbox(server.db))
-        .then(() => undefined),
+    () => runNightlyJobs(server.db, io),
     undefined,
     (error) => io.stderr(`Verifica saldi notturna fallita: ${errorMessage(error)}`),
   );
