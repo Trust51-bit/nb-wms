@@ -39,3 +39,39 @@ Origine: demo CRM, ridotta a ciò che usa il magazzino. Le chiavi primarie coinc
 | `INDEX`/`UNIQUE KEY` nella tabella | `CREATE [UNIQUE] INDEX` separato, stesso nome | |
 | FK aggiunte con `ALTER TABLE` | FK dichiarate nella tabella | SQLite controlla le FK alla scrittura |
 | `ENGINE`, `CHARSET`, `COMMENT` | rimossi | collation `BINARY` predefinita, coerente con C-27 |
+
+## Modello v3 (migrazioni `0002`–`0008`)
+
+Origine: `db/schema_wms_unificato_v3.sql`, tradotto una sola volta con le regole sopra (script di traduzione usato in M0, non conservato: da qui in avanti la fonte sono le migrazioni). Nomi di tabelle, colonne, indici e vincoli sono quelli della v3.
+
+| Migrazione | Sezioni v3 | Tabelle |
+|---|---|---|
+| `0002_configurazione_spazi_articoli` | A–D | `IMPOSTAZIONE`, `MOTIVO_BLOCCO`, `TIPO_ANOMALIA`, `UBICAZIONE`, `BAIA`, `ARTICOLO_WMS`, `CODICE_ARTICOLO`, `UNITA_PRODOTTO`, `PRENOTAZIONE_BAIA`, `CARICO_INGRESSO`, `DOCUMENTO_INGRESSO`, `RIGA_DOCUMENTO_INGRESSO`, `CARICO_DOCUMENTO`, `ALLOCAZIONE_CARICO_RIGA` |
+| `0003_ingresso_lavoro` | E, F, H | `UNITA_LOGISTICA`, `UNITA_LOGISTICA_CONTENUTO`, `DISPOSITIVO`, `ALLEGATO`, `EVENTO_SCANSIONE`, `RICEVIMENTO_RIGA`, `TASK_WMS`, `ANOMALIA` |
+| `0004_stock` | G | `MOVIMENTO_STOCK`, `SALDO_STOCK`, `RISERVA` |
+| `0005_uscita_inventario_riordino` | I–K | `LISTA_PRELIEVO`, `TRASFERIMENTO`, `RIGA_PRELIEVO`, `NUMERATORE`, `DDT_USCITA`, `RIGA_DDT_USCITA`, `SPEDIZIONE_USCITA`, `SESSIONE_INVENTARIO`, `RIGA_INVENTARIO`, `PARAMETRO_RIORDINO`, `PROPOSTA_RIORDINO` |
+| `0006_etichette_accessi_integrazione` | L–M | `STAMPANTE_ETICHETTE`, `MODELLO_ETICHETTA`, `LAVORO_STAMPA`, `TOKEN_ACCESSO`, `CONNETTORE`, `OUTBOX_EVENTO`, `ESPORTAZIONE`, `AUDIT_EVENTO` |
+| `0007_viste` | O | `V_DISPONIBILITA`, `V_AVANZAMENTO_CARICO` (SQL invariato) |
+| `0008_dati_base` | P | 5 motivi di blocco, 17 tipi di anomalia, 7 impostazioni |
+
+Differenze puntuali rispetto alla v3:
+
+- FK rimandate della sezione N (`UNITA_LOGISTICA.id_spedizione`, `EVENTO_SCANSIONE.id_sessione_inv`/`id_lista_prelievo`, `DOCUMENTO_INGRESSO.id_allegato`) dichiarate nella tabella.
+- `SMALLINT` → `INTEGER`; `DATE`/`TIME` → `TEXT` (`YYYY-MM-DD`, `HH:MM`).
+- Colonne `TEXT` commentate come JSON nella v3 (es. `DISPOSITIVO.profilo_scanner`, `AUDIT_EVENTO.prima/dopo`) ricevono anche loro `CHECK (json_valid(...))`.
+- `CODICE_ARTICOLO`: l'indice univoco della v3 `(tipo, ambito, codice, id_articolo)` è mantenuto. Lo stesso codice nello stesso ambito può quindi indicare due articoli diversi: è il caso "più corrispondenze" di R-04 (scelta assistita).
+- Assemblaggio (`DISTINTA_BASE`, `ORDINE_ASSEMBLAGGIO`): resta solo come commento nella v3, nessuna tabella (E-07).
+
+## Tabelle della demo CRM sostituite dalla v3
+
+| Demo CRM | Sostituita da | Nota per la migrazione dal CRM (M8) |
+|---|---|---|
+| `GIACENZA` | `SALDO_STOCK` + `V_DISPONIBILITA` | vista di compatibilità se serve al CRM |
+| `MOVIMENTO` | `MOVIMENTO_STOCK` | import storico con `origine='import'` |
+| `SERIALE` | `UNITA_PRODOTTO` | `barcode_interno` e seriale conservati |
+| `CODICE_BARRE` | `CODICE_ARTICOLO` (+ `UNITA_PRODOTTO`, `UNITA_LOGISTICA.sscc`) | |
+| `CARICO_INGRESSO`, `DOCUMENTO_INGRESSO`, `EVENTO_SCANSIONE`, `RISERVA`, `UBICAZIONE`, `TRASFERIMENTO` | omonime v3 | struttura v3 |
+| `RIGA_TRASFERIMENTO` | `RIGA_PRELIEVO` + `TRASFERIMENTO` | |
+| `BOLLA` | `DDT_USCITA` | |
+| `STAMPANTE` | `STAMPANTE_ETICHETTE` | la demo descrive stampanti a noleggio: dato del CRM, non del WMS |
+| `ASSEMBLAGGIO`, `DISTINTA` | — | escluse (E-07) |
