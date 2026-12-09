@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { executeCommand, UpsertMasterData } from '@nbwms/domain';
-import { MASTER_DATA_TYPES, type MasterDataType, z } from '@nbwms/shared';
+import { assertCanExecute, executeCommand, UpsertMasterData } from '@nbwms/domain';
+import { canonicalId, MASTER_DATA_TYPES, type MasterDataType } from '@nbwms/shared';
 import type { FastifyInstance } from 'fastify';
 import { actorOf, type RouteDeps } from '../context.js';
 import { notFound, parseOrThrow } from '../errors.js';
@@ -11,7 +11,7 @@ import { apiContext, idempotencyKeyOf } from './commands.js';
 // fresh key and always applies (a body-derived key would replay A in an A→B→A sequence and
 // silently leave the record at B). A key sent by the CRM is used as is.
 
-const idParam = z.coerce.number().int().positive();
+const idParam = canonicalId;
 
 const isMasterDataType = (value: string): value is MasterDataType =>
   (MASTER_DATA_TYPES as readonly string[]).includes(value);
@@ -21,6 +21,7 @@ export function registerMasterDataRoutes(app: FastifyInstance, deps: RouteDeps):
     '/api/v1/anagrafiche/:tipo/:id',
     async (request) => {
       const actor = actorOf(request);
+      assertCanExecute(actor, UpsertMasterData.name);
       const { tipo } = request.params;
       if (!isMasterDataType(tipo)) throw notFound(`Tipo di anagrafica sconosciuto: ${tipo}.`);
       const id = parseOrThrow(idParam, request.params.id);

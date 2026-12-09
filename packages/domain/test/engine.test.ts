@@ -293,6 +293,19 @@ describe('executeCommand', () => {
     await nothingWritten();
   });
 
+  it('I-6 an unauthorized actor with invalid input gets NON_AUTORIZZATO, not the schema', async () => {
+    const actor = {
+      kind: 'utente' as const,
+      userId: fx.technicianId,
+      role: 'consultazione' as const,
+    };
+
+    const error = await failure(executeCommand(ctx({ actor }), adjustIn, { idArticolo: 'x' }));
+
+    expect(error.code).toBe('NON_AUTORIZZATO');
+    expect(error.fields).toBeUndefined();
+  });
+
   it('outbox: one stock.cambiato per touched pair with final V_DISPONIBILITA values', async () => {
     await seedStock(fx, {
       idArticolo: fx.articles.bulk,

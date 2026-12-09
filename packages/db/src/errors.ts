@@ -44,3 +44,17 @@ export function toDbError(error: unknown): DbError {
   const code = typeof candidate.code === 'string' ? candidate.code : 'DB_UNKNOWN';
   return new DbError(message, code, { cause: error });
 }
+
+const BUSY_CODES = new Set(['SQLITE_BUSY', 'SQLITE_BUSY_SNAPSHOT', 'SQLITE_LOCKED']);
+const BUSY_MESSAGE = /database (?:table )?is locked/i;
+
+/** Whether the error (or its cause chain) is SQLite reporting a lock held by someone else. */
+export function isBusyError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    if (current instanceof DbError && BUSY_CODES.has(current.code)) return true;
+    if (BUSY_MESSAGE.test(current.message)) return true;
+    current = current.cause;
+  }
+  return false;
+}

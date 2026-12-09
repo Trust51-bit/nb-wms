@@ -63,9 +63,10 @@ export async function executeCommand<I, O>(
   def: CommandDef<I, O>,
   rawInput: unknown,
 ): Promise<O> {
+  // Permission first: a caller without the right must not learn anything about the schema.
+  assertCanExecute(ctx.actor, def.name);
   checkIdempotencyKey(ctx.idempotencyKey);
   const input = parseInput(def.schema, rawInput);
-  checkPermission(ctx.actor, def.name);
   const fingerprint = fingerprintOf(input);
   const run = await ctx.db
     .transaction()
@@ -118,7 +119,8 @@ function fieldMessages(
   return Object.fromEntries(entries.toReversed());
 }
 
-function checkPermission(actor: Actor, command: CommandName): void {
+/** Throws NON_AUTORIZZATO unless the actor may run the command. */
+export function assertCanExecute(actor: Actor, command: CommandName): void {
   if (canExecute(actor, command)) return;
   throw new DomainError('NON_AUTORIZZATO', 'Non hai i permessi per eseguire questa operazione.', {
     details: { comando: command },

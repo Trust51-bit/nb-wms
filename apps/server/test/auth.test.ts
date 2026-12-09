@@ -79,7 +79,7 @@ describe('HTTP authentication', () => {
     const { token } = await tokenWith(ctx.db, ['wms:read'], FUTURE);
     const res = await getStock(bearer(token));
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ok: true, dati: [] });
+    expect(res.json()).toEqual({ ok: true, dati: [], cursore_successivo: null });
   });
 
   it('missing Authorization → 401 NON_AUTENTICATO', async () => {

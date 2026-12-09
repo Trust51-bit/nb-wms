@@ -26,6 +26,7 @@ export const Reserve = defineCommand({
   name: 'Reserve',
   schema: reserveSchema,
   run: async (trx, input, ctx) => {
+    await checkSite(trx, input.id_sede);
     if (input.id_ordine_cliente !== undefined) await checkOrder(trx, input.id_ordine_cliente);
     if (await isSerialArticle(trx, input.id_articolo)) checkWholeUnits(input.quantita);
     if (input.id_unita_prodotto !== undefined) {
@@ -107,6 +108,18 @@ function checkWholeUnits(quantita: number): void {
     'Per un articolo a seriale la quantità deve essere un numero intero.',
     { fields: { quantita: 'Deve essere un numero intero per un articolo a seriale' } },
   );
+}
+
+async function checkSite(trx: Transaction<DB>, idSede: number): Promise<void> {
+  const site = await trx
+    .selectFrom('SEDE')
+    .select('id_sede')
+    .where('id_sede', '=', idSede)
+    .executeTakeFirst();
+  if (site !== undefined) return;
+  throw new DomainError('RIFERIMENTO_MANCANTE', 'La sede indicata non esiste.', {
+    fields: { id_sede: 'Sede non trovata' },
+  });
 }
 
 const CANCELLED_ORDER = 'annullato';

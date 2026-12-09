@@ -83,3 +83,30 @@ export const email = boundedText(MAX_EMAIL_LENGTH).refine(
   (value) => EMAIL.test(value),
   'Indirizzo email non valido',
 );
+
+const CANONICAL_ID = /^[1-9][0-9]{0,15}$/;
+const CANONICAL_ZERO_OR_ID = /^(?:0|[1-9][0-9]{0,15})$/;
+
+function canonicalInteger(pattern: RegExp, message: string) {
+  return z.string().regex(pattern, message).transform(Number).refine(Number.isSafeInteger, message);
+}
+
+/** Id in a path or query string: canonical decimal digits only (no `1e3`, `0x10`, `+5`, `007`). */
+export const canonicalId = canonicalInteger(
+  CANONICAL_ID,
+  'Id non valido: solo cifre, senza zeri iniziali',
+);
+
+/** Cursor-style id in a query string: `0` or a canonical id. */
+export const canonicalCursorId = canonicalInteger(
+  CANONICAL_ZERO_OR_ID,
+  'Valore non valido: solo cifre, senza zeri iniziali',
+);
+
+/** Page size in a query string: canonical integer between 1 and `max`. */
+export function canonicalLimit(max: number, fallback: number) {
+  return canonicalInteger(CANONICAL_ID, 'Limite non valido')
+    .refine((n) => n <= max, `Limite massimo: ${max}`)
+    .optional()
+    .transform((n) => n ?? fallback);
+}

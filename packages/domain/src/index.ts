@@ -21,6 +21,7 @@ export { AdjustAuthorized, BlockStock, MoveStock, ReleaseStock } from './command
 export { checkUncoveredReservations } from './commands/uncovered.js';
 export {
   type AuditInfo,
+  assertCanExecute,
   type CommandContext,
   type CommandDef,
   type CommandOutcome,

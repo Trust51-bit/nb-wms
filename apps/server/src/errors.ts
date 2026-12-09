@@ -1,3 +1,4 @@
+import { isBusyError } from '@nbwms/db';
 import type { ApiError, ErrorCode, z } from '@nbwms/shared';
 import { DomainError } from '@nbwms/shared';
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
@@ -9,6 +10,7 @@ import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 const HTTP_BAD_REQUEST = 400;
 const HTTP_UNPROCESSABLE = 422;
 const HTTP_INTERNAL = 500;
+const HTTP_UNAVAILABLE = 503;
 
 const STATUS_BY_CODE: Partial<Record<ErrorCode, number>> = {
   ERRORE_VALIDAZIONE: HTTP_BAD_REQUEST,
@@ -18,10 +20,30 @@ const STATUS_BY_CODE: Partial<Record<ErrorCode, number>> = {
   RIFERIMENTO_MANCANTE: 409,
   CHIAVE_IDEMPOTENZA_RIUSATA: 409,
   CONFLITTO_VERSIONE: 409,
+  DATABASE_OCCUPATO: HTTP_UNAVAILABLE,
 };
 
 const INTERNAL_MESSAGE = 'Errore interno del server. Riprova più tardi.';
 const BAD_REQUEST_MESSAGE = 'Richiesta non valida.';
+const BUSY_MESSAGE = 'Database occupato, riprova tra qualche istante.';
+
+/** Italian message of the framework-level 4xx answers that never reach a route. */
+const FRAMEWORK_MESSAGES: Readonly<Record<number, string>> = {
+  405: 'Metodo non ammesso per questa risorsa.',
+  408: 'Richiesta troppo lenta: connessione chiusa.',
+  413: 'Corpo della richiesta troppo grande (massimo 5 MB).',
+  415: 'Tipo di contenuto non supportato: usa application/json.',
+  431: 'Intestazioni della richiesta troppo grandi.',
+};
+
+export function frameworkMessage(status: number): string {
+  return FRAMEWORK_MESSAGES[status] ?? BAD_REQUEST_MESSAGE;
+}
+
+/** Envelope body for a framework-level 4xx (bad URL, 413, 415, 431, 405...). */
+export function frameworkBody(status: number): ApiError {
+  return errorBody(new DomainError('ERRORE_VALIDAZIONE', frameworkMessage(status)));
+}
 
 export function statusOf(code: ErrorCode): number {
   return STATUS_BY_CODE[code] ?? HTTP_UNPROCESSABLE;
@@ -65,8 +87,12 @@ export function handleError(
   }
   const status = 'statusCode' in error ? error.statusCode : undefined;
   if (status !== undefined && status >= HTTP_BAD_REQUEST && status < HTTP_INTERNAL) {
-    const body = errorBody(new DomainError('ERRORE_VALIDAZIONE', BAD_REQUEST_MESSAGE));
-    return reply.status(status).send(body);
+    return reply.status(status).send(frameworkBody(status));
+  }
+  if (isBusyError(error)) {
+    request.log.warn({ err: error }, 'database busy');
+    const busy = new DomainError('DATABASE_OCCUPATO', BUSY_MESSAGE);
+    return reply.status(HTTP_UNAVAILABLE).header('Retry-After', '1').send(errorBody(busy));
   }
   request.log.error({ err: error }, 'unexpected error');
   const body: ApiError = {

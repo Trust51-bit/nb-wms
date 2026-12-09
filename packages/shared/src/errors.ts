@@ -18,6 +18,8 @@ export const ERROR_CODES = {
   NON_TROVATO: 'NON_TROVATO',
   RIGHE_IN_USO: 'RIGHE_IN_USO',
   IMPORT_NON_VALIDO: 'IMPORT_NON_VALIDO',
+  /** The database is locked by another writer (HTTP 503): retry later. */
+  DATABASE_OCCUPATO: 'DATABASE_OCCUPATO',
   /** Unexpected server failure (HTTP 500): never raised by domain code. */
   ERRORE_INTERNO: 'ERRORE_INTERNO',
 } as const;

@@ -1,6 +1,6 @@
 export const PACKAGE = '@nbwms/db';
 export { createKysely, NodeSqliteDialect, type NodeSqliteDialectConfig } from './dialect.js';
-export { DbError, toDbError } from './errors.js';
+export { DbError, isBusyError, toDbError } from './errors.js';
 export { generateTypes } from './gen-types.js';
 export { MigrationError, migrateToLatest } from './migrate.js';
 export { SYSTEM_USER_EMAIL } from './migrations/0009_comandi_outbox_sistema.js';

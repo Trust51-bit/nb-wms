@@ -1,5 +1,14 @@
-import { STOCK_STATES, z } from '@nbwms/shared';
+import {
+  canonicalCursorId,
+  canonicalId,
+  canonicalLimit,
+  LOCATION_TYPES,
+  MAX_CODE_LENGTH,
+  STOCK_STATES,
+  z,
+} from '@nbwms/shared';
 import type { FastifyInstance } from 'fastify';
+import { sql } from 'kysely';
 import { actorOf, type RouteDeps } from '../context.js';
 import { notFound, parseOrThrow } from '../errors.js';
 
@@ -11,33 +20,63 @@ export const MAX_PAGE_SIZE = 500;
 const READ_SCOPE = 'wms:read';
 export const RESERVATION_STATES = ['attiva', 'rilasciata', 'consumata'] as const;
 
-const id = z.coerce.number().int().positive();
+/** The big snapshot lists (giacenze, disponibilita) page by keyset cursor. */
+export const DEFAULT_SNAPSHOT_PAGE_SIZE = 500;
+export const MAX_SNAPSHOT_PAGE_SIZE = 1000;
+
+const id = canonicalId;
 const page = {
-  limite: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
-  dopo_id: z.coerce.number().int().nonnegative().optional(),
+  limite: canonicalLimit(MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE),
+  dopo_id: canonicalCursorId.optional(),
 };
+const snapshotLimit = canonicalLimit(MAX_SNAPSHOT_PAGE_SIZE, DEFAULT_SNAPSHOT_PAGE_SIZE);
+const cursorMessage = 'Cursore non valido: usa il valore di cursore_successivo';
+const STOCK_CURSOR = /^([1-9]\d{0,15})\.([1-9]\d{0,15})\.(controllo|disponibile|bloccato)$/;
+const AVAILABILITY_CURSOR = /^([1-9]\d{0,15})\.([1-9]\d{0,15})$/;
+
+type StockCursor = { idArticolo: number; idUbicazione: number; stato: string };
+type AvailabilityCursor = { idArticolo: number; idSede: number };
+
+const stockCursor = z
+  .string()
+  .regex(STOCK_CURSOR, cursorMessage)
+  .transform((value): StockCursor => {
+    const [a = '', u = '', stato = ''] = value.split('.');
+    return { idArticolo: Number(a), idUbicazione: Number(u), stato };
+  });
+const availabilityCursor = z
+  .string()
+  .regex(AVAILABILITY_CURSOR, cursorMessage)
+  .transform((value): AvailabilityCursor => {
+    const [a = '', sede = ''] = value.split('.');
+    return { idArticolo: Number(a), idSede: Number(sede) };
+  });
 
 export const stockQuery = z.strictObject({
   id_articolo: id.optional(),
   id_sede: id.optional(),
   id_ubicazione: id.optional(),
   stato: z.enum(STOCK_STATES).optional(),
+  limite: snapshotLimit,
+  cursore: stockCursor.optional(),
 });
 export const availabilityQuery = z.strictObject({
   id_articolo: id.optional(),
   id_sede: id.optional(),
+  limite: snapshotLimit,
+  cursore: availabilityCursor.optional(),
 });
 export const movementsQuery = z.strictObject({
   id_articolo: id.optional(),
   id_sede: id.optional(),
   id_ubicazione: id.optional(),
   id_unita_prodotto: id.optional(),
-  tipo: z.string().trim().min(1).optional(),
+  tipo: z.string().trim().min(1).max(MAX_CODE_LENGTH).optional(),
   ...page,
 });
 export const locationsQuery = z.strictObject({
   id_sede: id.optional(),
-  tipo: z.string().trim().min(1).optional(),
+  tipo: z.enum(LOCATION_TYPES).optional(),
   attiva: z.enum(['0', '1']).optional(),
   ...page,
 });
@@ -65,18 +104,47 @@ async function listStock(db: Db, q: z.infer<typeof stockQuery>) {
   if (q.id_sede !== undefined) query = query.where('u.id_sede', '=', q.id_sede);
   if (q.id_ubicazione !== undefined) query = query.where('s.id_ubicazione', '=', q.id_ubicazione);
   if (q.stato !== undefined) query = query.where('s.stato_stock', '=', q.stato);
-  return query
+  const cursor = q.cursore;
+  if (cursor !== undefined) {
+    query = query.where(
+      sql<boolean>`(s.id_articolo, s.id_ubicazione, s.stato_stock) > (${cursor.idArticolo}, ${cursor.idUbicazione}, ${cursor.stato})`,
+    );
+  }
+  const rows = await query
     .orderBy('s.id_articolo')
     .orderBy('s.id_ubicazione')
     .orderBy('s.stato_stock')
+    .limit(q.limite + 1)
     .execute();
+  return pageOf(rows, q.limite, (r) => `${r.id_articolo}.${r.id_ubicazione}.${r.stato_stock}`);
+}
+
+type Paged<T> = { dati: T[]; cursore_successivo: string | null };
+
+/** Trims the extra look-ahead row and derives the next cursor from the last row kept. */
+function pageOf<T>(rows: T[], limit: number, cursorOf: (row: T) => string): Paged<T> {
+  const dati = rows.slice(0, limit);
+  const last = dati[dati.length - 1];
+  const more = rows.length > limit && last !== undefined;
+  return { dati, cursore_successivo: more ? cursorOf(last) : null };
 }
 
 async function listAvailability(db: Db, q: z.infer<typeof availabilityQuery>) {
   let query = db.selectFrom('V_DISPONIBILITA').selectAll();
   if (q.id_articolo !== undefined) query = query.where('id_articolo', '=', q.id_articolo);
   if (q.id_sede !== undefined) query = query.where('id_sede', '=', q.id_sede);
-  return query.orderBy('id_sede').orderBy('id_articolo').execute();
+  const cursor = q.cursore;
+  if (cursor !== undefined) {
+    query = query.where(
+      sql<boolean>`(id_articolo, id_sede) > (${cursor.idArticolo}, ${cursor.idSede})`,
+    );
+  }
+  const rows = await query
+    .orderBy('id_articolo')
+    .orderBy('id_sede')
+    .limit(q.limite + 1)
+    .execute();
+  return pageOf(rows, q.limite, (r) => `${r.id_articolo}.${r.id_sede}`);
 }
 
 async function listMovements(db: Db, q: z.infer<typeof movementsQuery>) {
@@ -146,8 +214,13 @@ function readRoute<Q>(
 ): void {
   app.get(url, async (request) => {
     actorOf(request, READ_SCOPE);
-    return ok(await load(parseOrThrow(schema, request.query)));
+    const result = await load(parseOrThrow(schema, request.query));
+    return isPaged(result) ? { ok: true as const, ...result } : ok(result);
   });
+}
+
+function isPaged(value: unknown): value is Paged<unknown> {
+  return typeof value === 'object' && value !== null && 'cursore_successivo' in value;
 }
 
 export function registerReadRoutes(app: FastifyInstance, { db }: RouteDeps): void {

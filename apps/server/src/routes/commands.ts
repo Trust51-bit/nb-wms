@@ -1,5 +1,6 @@
 import {
   AdjustAuthorized,
+  assertCanExecute,
   BlockStock,
   type CommandContext,
   type CommandDef,
@@ -14,7 +15,7 @@ import {
   ReverseMovement,
   UpdateLocation,
 } from '@nbwms/domain';
-import { type Actor, DomainError, type z } from '@nbwms/shared';
+import { type Actor, type CommandName, DomainError, type z } from '@nbwms/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { actorOf, type RouteDeps } from '../context.js';
 import { notFound } from '../errors.js';
@@ -100,6 +101,8 @@ export function registerCommandRoutes(app: FastifyInstance, deps: RouteDeps): vo
       ? COMMANDS[request.params.nome]
       : undefined;
     if (command === undefined) throw notFound('Comando sconosciuto.');
+    // Scope before anything else: a token without it learns nothing about the schema or key rules.
+    assertCanExecute(actor, command.name as CommandName);
     const key = idempotencyKeyOf(request);
     if (key === undefined) throw invalidKey();
     const dati = await command.execute(apiContext(deps, actor, key, request.ip), request.body);

@@ -1,11 +1,12 @@
+import type { Duplex } from 'node:stream';
 import type { DB } from '@nbwms/db';
 import { DomainError } from '@nbwms/shared';
-import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply } from 'fastify';
 import type { Kysely } from 'kysely';
 import { authenticate } from './auth.js';
 import type { ServerConfig } from './config.js';
 import type { RouteDeps } from './context.js';
-import { errorBody, handleError, notFound } from './errors.js';
+import { errorBody, frameworkBody, handleError } from './errors.js';
 import { registerCommandRoutes } from './routes/commands.js';
 import { registerMasterDataRoutes } from './routes/master-data.js';
 import { registerOpenApiRoute } from './routes/openapi.js';
@@ -30,12 +31,25 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify({
     bodyLimit: BODY_LIMIT_BYTES,
     logger: deps.logger === true ? { level: 'info', redact: REDACTED } : false,
+    clientErrorHandler: replyToClientError,
+    // Bad URL encoding and the like are raised before any route: keep the envelope.
+    frameworkErrors: (_error, _request, reply: FastifyReply) =>
+      reply.status(400).send(frameworkBody(400)),
   });
+  // JSON only: text/plain would otherwise be parsed as a string and fail as "invalid data".
+  app.removeContentTypeParser('text/plain');
+  const allowedMethods = trackRoutes(app);
   app.decorateRequest('actor', null);
   app.setErrorHandler(handleError);
-  app.setNotFoundHandler((_request, reply) =>
-    reply.status(404).send(errorBody(notFound('Risorsa non trovata.'))),
-  );
+  app.setNotFoundHandler((request, reply) => {
+    const allow = allowedMethods(request.url);
+    if (allow.length > 0) {
+      return reply.status(405).header('Allow', allow.join(', ')).send(frameworkBody(405));
+    }
+    return reply
+      .status(404)
+      .send(errorBody(new DomainError('NON_TROVATO', 'Risorsa non trovata.')));
+  });
   app.addHook('onRequest', originGuard(deps.config.allowedOrigins));
   registerOpenApiRoute(app);
   const routeDeps = routeDepsOf(deps, app.log);
@@ -71,4 +85,59 @@ function routeDepsOf(deps: AppDeps, log: FastifyBaseLogger): RouteDeps {
     }
   };
   return { db: deps.db, onCommitted };
+}
+
+type RouteMatcher = (url: string) => string[];
+
+/** Remembers every registered route so a wrong method on a known path can answer 405. */
+function trackRoutes(app: FastifyInstance): RouteMatcher {
+  const routes: { pattern: RegExp; methods: Set<string> }[] = [];
+  app.addHook('onRoute', (route) => {
+    const source = route.url
+      .split(/(:[A-Za-z_]+)/)
+      .map((part) => (part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+      .join('');
+    const pattern = new RegExp(`^${source}/?$`);
+    const methods = [route.method].flat().map(String);
+    const known = routes.find((r) => r.pattern.source === pattern.source);
+    if (known === undefined) routes.push({ pattern, methods: new Set(methods) });
+    else for (const method of methods) known.methods.add(method);
+  });
+  return (url) => {
+    const path = url.split('?')[0] ?? '';
+    const allowed = new Set<string>();
+    for (const route of routes) {
+      if (route.pattern.test(path)) for (const method of route.methods) allowed.add(method);
+    }
+    allowed.delete('HEAD');
+    if (allowed.has('GET')) allowed.add('HEAD');
+    return [...allowed].sort();
+  };
+}
+
+const CLIENT_ERROR_STATUS: Readonly<Record<string, number>> = {
+  HPE_HEADER_OVERFLOW: 431,
+  ERR_HTTP_REQUEST_TIMEOUT: 408,
+};
+const STATUS_TEXT: Readonly<Record<number, string>> = {
+  400: 'Bad Request',
+  408: 'Request Timeout',
+  431: 'Request Header Fields Too Large',
+};
+
+/** Malformed HTTP never reaches Fastify: answer it with the usual error envelope. */
+function replyToClientError(error: Error & { code?: string }, socket: Duplex): void {
+  if (!socket.writable) {
+    socket.destroy(error);
+    return;
+  }
+  const status = CLIENT_ERROR_STATUS[error.code ?? ''] ?? 400;
+  const body = JSON.stringify(frameworkBody(status));
+  socket.end(
+    `HTTP/1.1 ${status} ${STATUS_TEXT[status] ?? 'Bad Request'}\r\n` +
+      'Content-Type: application/json; charset=utf-8\r\n' +
+      `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+      'Connection: close\r\n\r\n' +
+      body,
+  );
 }
