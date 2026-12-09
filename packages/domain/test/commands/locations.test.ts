@@ -232,6 +232,25 @@ describe('location commands', () => {
   });
 
   describe('GenerateLocations', () => {
+    it('I-4 rejects a NUL or a lone surrogate in a rack part', async () => {
+      const nul = await failure(
+        run(fx, admin, GenerateLocations, generateInput({ corsie: ['A\u0000'] })),
+      );
+      expect(nul.code).toBe('ERRORE_VALIDAZIONE');
+      const lone = await failure(
+        run(fx, admin, GenerateLocations, generateInput({ zona: 'a\ud800' })),
+      );
+      expect(lone.code).toBe('ERRORE_VALIDAZIONE');
+    });
+
+    it('I-2 rejects a generated code longer than 64 characters', async () => {
+      const long = 'C'.repeat(60);
+      const error = await failure(
+        run(fx, admin, GenerateLocations, generateInput({ corsie: [long], zona: 'ZONA' })),
+      );
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+    });
+
     it('generates 2x2x2x1 codes and skips existing ones on rerun', async () => {
       const first = await run(fx, admin, GenerateLocations, generateInput());
       expect(first.creati).toBe(8);
@@ -343,6 +362,36 @@ describe('location commands', () => {
           id_sede: fx.siteId,
           csv: [HEADER, ...many].join('\n'),
         }),
+      );
+      expect(error.code).toBe('IMPORT_NON_VALIDO');
+    });
+  });
+
+  describe('hardening', () => {
+    const create = (codice: string) =>
+      run(fx, admin, CreateLocation, {
+        id_sede: fx.siteId,
+        codice,
+        descrizione: 'prova',
+        tipo: 'stoccaggio',
+      });
+
+    it('I-5 NFC and NFD spellings of a code collide', async () => {
+      await create('\u00e9-1');
+      const error = await failure(create('e\u0301-1'));
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+      expect(error.message).toMatch(/esiste già/);
+    });
+
+    it('I-5 NFC and NFD codes in one CSV collide', async () => {
+      const csv = `${HEADER}\n\u00e9x;d;stoccaggio;;;;;\ne\u0301x;d;stoccaggio;;;;;`;
+      const error = await failure(run(fx, admin, ImportLocationsCsv, { id_sede: fx.siteId, csv }));
+      expect(error.code).toBe('IMPORT_NON_VALIDO');
+    });
+
+    it('M-7 a CSV with only the header is refused', async () => {
+      const error = await failure(
+        run(fx, admin, ImportLocationsCsv, { id_sede: fx.siteId, csv: `${HEADER}\n` }),
       );
       expect(error.code).toBe('IMPORT_NON_VALIDO');
     });

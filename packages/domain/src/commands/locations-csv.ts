@@ -43,7 +43,9 @@ function parseRow(cells: string[]): CsvLocation | string {
   if (cells.length !== CSV_HEADER.length) {
     return `Numero di colonne errato: attese ${CSV_HEADER.length}, trovate ${cells.length}`;
   }
-  const [codice = '', descrizione = '', tipo = '', ...rest] = cells.map((c) => c.trim());
+  const [codice = '', descrizione = '', tipo = '', ...rest] = cells.map((c) =>
+    c.trim().normalize('NFC'),
+  );
   if (codice === '') return 'Campo "codice" obbligatorio';
   if (descrizione === '') return 'Campo "descrizione" obbligatorio';
   if (!(LOCATION_TYPES as readonly string[]).includes(tipo)) {
@@ -87,6 +89,12 @@ export function parseLocationsCsv(csv: string): CsvParseResult {
       fields: {
         [fieldKey(header?.line ?? 1)]: `Intestazione mancante o errata: attesa "${expected}"`,
       },
+    };
+  }
+  if (dataLines.length === 0) {
+    return {
+      ok: false,
+      fields: { file: 'Il file non contiene ubicazioni: solo l\u2019intestazione' },
     };
   }
   if (dataLines.length > MAX_LOCATIONS_PER_CALL) {

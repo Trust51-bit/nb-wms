@@ -4,6 +4,7 @@ import {
   DomainError,
   generateLocationsSchema,
   importLocationsCsvSchema,
+  MAX_LOCATION_CODE_LENGTH,
   MAX_LOCATIONS_PER_CALL,
   normalizeCode,
   QTY_TOLERANCE,
@@ -72,6 +73,24 @@ async function insertAll(trx: Transaction<DB>, rows: readonly NewLocation[]): Pr
   for (const part of chunks(rows)) {
     await trx.insertInto('UBICAZIONE').values(part).execute();
   }
+}
+
+/** Every generated code is `zona-corsia-NN-livello-posizione`: the longest one must fit. */
+function checkCodeLengths(
+  zona: string,
+  corsie: readonly string[],
+  livelli: readonly string[],
+  posizioni: readonly string[],
+): void {
+  const widest = (parts: readonly string[]) => Math.max(...parts.map((p) => p.length));
+  const length =
+    zona.length + widest(corsie) + SHELF_DIGITS + widest(livelli) + widest(posizioni) + 4;
+  if (length <= MAX_LOCATION_CODE_LENGTH) return;
+  throw new DomainError(
+    'ERRORE_VALIDAZIONE',
+    `Codice ubicazione troppo lungo: massimo ${MAX_LOCATION_CODE_LENGTH} caratteri.`,
+    { fields: { input: `Il codice generato supera ${MAX_LOCATION_CODE_LENGTH} caratteri` } },
+  );
 }
 
 const flag = (value: boolean) => (value ? 1 : 0);
@@ -231,6 +250,7 @@ export const GenerateLocations = defineCommand({
         { details: { richieste: total, massimo: MAX_LOCATIONS_PER_CALL } },
       );
     }
+    checkCodeLengths(zona, corsie, livelli, posizioni);
     const candidates: NewLocation[] = [];
     for (const corsia of corsie) {
       for (const scaffale of scaffali) {

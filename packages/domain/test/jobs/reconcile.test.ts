@@ -1,3 +1,8 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { migrateToLatest, openDatabase } from '@nbwms/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ReverseMovement, reconcileBalances } from '../../src/index.js';
 import { run } from '../commands/helpers.js';
@@ -97,5 +102,45 @@ describe('reconcileBalances', () => {
       expect.objectContaining({ idArticolo: fx.articles.serial, saldo: 2, atteso: 0 }),
     );
     expect(await divergences()).toHaveLength(2);
+  });
+});
+
+describe('A2-I2 reconcileBalances does not take the write lock', () => {
+  it('A2-I2 runs while another connection holds a write lock, and does not block writers', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nbwms-reconcile-'));
+    const path = join(dir, 'db.sqlite');
+    const handle = openDatabase(path);
+    await migrateToLatest(handle.db);
+    handle.raw.exec('PRAGMA busy_timeout = 0');
+    const other = new DatabaseSync(path);
+    other.exec('BEGIN IMMEDIATE');
+    try {
+      const report = await reconcileBalances(handle.db);
+      expect(report).toEqual({ checked: 0, divergent: [] });
+    } finally {
+      other.exec('ROLLBACK');
+      other.close();
+      await handle.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('A2-I2 a writer on another connection is not blocked while reconcile reads', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nbwms-reconcile-'));
+    const path = join(dir, 'db.sqlite');
+    const handle = openDatabase(path);
+    await migrateToLatest(handle.db);
+    const other = new DatabaseSync(path);
+    other.exec('PRAGMA busy_timeout = 0');
+    try {
+      const pending = reconcileBalances(handle.db);
+      other.exec('BEGIN IMMEDIATE');
+      other.exec('ROLLBACK');
+      await pending;
+    } finally {
+      other.close();
+      await handle.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

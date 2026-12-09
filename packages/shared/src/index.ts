@@ -27,6 +27,7 @@ export {
   importLocationsCsvSchema,
   LOCATION_TYPES,
   type LocationType,
+  MAX_LOCATION_CODE_LENGTH,
   MAX_LOCATIONS_PER_CALL,
   MAX_SHELF_NUMBER,
   type UpdateLocationInput,

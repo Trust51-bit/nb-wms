@@ -29,9 +29,10 @@ export async function reconcileBalances(
   db: Kysely<DB>,
   _now: Date = new Date(),
 ): Promise<ReconcileReport> {
-  return db.transaction().execute(async (trx) => {
-    const expected = await expectedBalances(trx);
-    const actual = await actualBalances(trx);
+  // Read-only pass in a DEFERRED transaction (a consistent WAL snapshot): it never takes the
+  // write lock, so other processes can write meanwhile. Only divergences need a write.
+  const { expected, actual } = await readSnapshot(db);
+  {
     const keys = new Map<string, Key>();
     for (const entry of [...expected, ...actual]) keys.set(keyOf(entry.key), entry.key);
     const expectedBy = new Map(expected.map((e) => [keyOf(e.key), e.quantita]));
@@ -43,8 +44,25 @@ export async function reconcileBalances(
       if (Math.abs(saldo - atteso) <= QTY_TOLERANCE) continue;
       divergent.push({ ...key, saldo, atteso });
     }
-    await openAnomalies(trx, divergent);
+    if (divergent.length > 0) {
+      await db.transaction().execute((trx) => openAnomalies(trx, divergent));
+    }
     return { checked: keys.size, divergent };
+  }
+}
+
+type Reader = Kysely<DB>;
+
+async function readSnapshot(db: Kysely<DB>): Promise<{ expected: Entry[]; actual: Entry[] }> {
+  return db.connection().execute(async (connection) => {
+    await sql`BEGIN DEFERRED`.execute(connection);
+    try {
+      const expected = await expectedBalances(connection);
+      const actual = await actualBalances(connection);
+      return { expected, actual };
+    } finally {
+      await sql`COMMIT`.execute(connection);
+    }
   });
 }
 
@@ -54,7 +72,7 @@ type Entry = { key: Key; quantita: number };
  * Σ movements into (location, state) minus Σ movements out of it, aggregated by the database
  * (UNION ALL of the "+" and "−" sides) so the ledger is never loaded into memory.
  */
-async function expectedBalances(trx: Transaction<DB>): Promise<Entry[]> {
+async function expectedBalances(trx: Reader): Promise<Entry[]> {
   const { rows } = await sql<{
     id_articolo: number;
     id_ubicazione: number;
@@ -78,7 +96,7 @@ async function expectedBalances(trx: Transaction<DB>): Promise<Entry[]> {
   }));
 }
 
-async function actualBalances(trx: Transaction<DB>): Promise<Entry[]> {
+async function actualBalances(trx: Reader): Promise<Entry[]> {
   const rows = await trx
     .selectFrom('SALDO_STOCK')
     .select(['id_articolo', 'id_ubicazione', 'stato_stock', 'quantita'])
