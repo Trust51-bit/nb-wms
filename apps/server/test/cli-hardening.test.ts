@@ -150,7 +150,8 @@ describe('hardening: network errors in Italian (attack-3 I-6)', () => {
     expect(res.code).toBe(1);
     expect(res.err).toContain('non un host');
     expect(res.err).not.toMatch(/Errore imprevisto|ENOTFOUND|getaddrinfo/);
-  });
+    // The DNS lookup of an invalid name can take several seconds on CI runners (macOS).
+  }, 30_000);
 
   it('M-8 a webhook URL without secret fails before anything listens or is created', async () => {
     const res = await run(['serve'], { NBWMS_CRM_WEBHOOK_URL: 'http://crm.local/hook' });
