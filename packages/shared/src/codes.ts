@@ -2,7 +2,7 @@
 const GS = '\u001d';
 
 /**
- * Longest code accepted (T-07). Real codes (serials, EAN/GTIN, SSCC, GS1 payloads, tracking)
+ * Longest code accepted (T-09). Real codes (serials, EAN/GTIN, SSCC, GS1 payloads, tracking)
  * stay well below it; the limit stops a huge input from blocking or crashing the process.
  */
 export const MAX_CODE_LENGTH = 512;

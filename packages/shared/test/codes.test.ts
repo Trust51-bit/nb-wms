@@ -30,21 +30,21 @@ describe('C-27 normalizeCode', () => {
     expect(() => normalizeCode(raw)).toThrow(new InvalidCodeError('Codice vuoto'));
   });
 
-  it('T-07 accepts a code of exactly the maximum length', () => {
+  it('T-09 accepts a code of exactly the maximum length', () => {
     expect(normalizeCode('a'.repeat(MAX_CODE_LENGTH))).toBe('A'.repeat(MAX_CODE_LENGTH));
   });
 
-  it('T-07 accepts a maximum-length code surrounded by spaces', () => {
+  it('T-09 accepts a maximum-length code surrounded by spaces', () => {
     expect(normalizeCode(`  ${'a'.repeat(MAX_CODE_LENGTH)}  `)).toHaveLength(MAX_CODE_LENGTH);
   });
 
-  it('T-07 rejects a code one character too long', () => {
+  it('T-09 rejects a code one character too long', () => {
     expect(() => normalizeCode('a'.repeat(MAX_CODE_LENGTH + 1))).toThrow(
       new InvalidCodeError(`Codice troppo lungo: massimo ${MAX_CODE_LENGTH} caratteri`),
     );
   });
 
-  it('T-07 rejects a 10-million-character code at once, without running out of memory', () => {
+  it('T-09 rejects a 10-million-character code at once, without running out of memory', () => {
     const started = performance.now();
     expect(() => normalizeCode('a'.repeat(10_000_000))).toThrow(InvalidCodeError);
     expect(performance.now() - started).toBeLessThan(200);

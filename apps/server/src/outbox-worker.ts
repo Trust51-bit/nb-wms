@@ -37,14 +37,24 @@ export class OutboxWorker {
   private started = false;
   private readonly pollMs: number;
   private readonly onError: (error: unknown) => void;
+  // Plain fields, not constructor parameter properties: `nbwms` runs these sources with
+  // Node type stripping, which rejects parameter properties (erasableSyntaxOnly).
+  private readonly db: Kysely<DB>;
+  private readonly config: Pick<ServerConfig, 'crm'>;
+  private readonly clock: Clock;
+  private readonly fetchImpl: FetchImpl;
 
   constructor(
-    private readonly db: Kysely<DB>,
-    private readonly config: Pick<ServerConfig, 'crm'>,
-    private readonly clock: Clock = systemClock,
-    private readonly fetchImpl: FetchImpl = fetch,
+    db: Kysely<DB>,
+    config: Pick<ServerConfig, 'crm'>,
+    clock: Clock = systemClock,
+    fetchImpl: FetchImpl = fetch,
     options: WorkerOptions = {},
   ) {
+    this.db = db;
+    this.config = config;
+    this.clock = clock;
+    this.fetchImpl = fetchImpl;
     const { webhookUrl, webhookSecret } = config.crm;
     if (webhookUrl !== undefined && (webhookSecret === undefined || webhookSecret === '')) {
       throw new ConfigError(
