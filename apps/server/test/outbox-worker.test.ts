@@ -508,6 +508,22 @@ describe('hardening: outbox (attack-2)', () => {
     expect(a).toBeGreaterThan(0);
   });
 
+  it('stop() during a slow batch exits the send loop promptly', async () => {
+    crm.handler = (_req, res) => {
+      setTimeout(() => res.writeHead(200).end('ok'), 150);
+    };
+    for (let i = 0; i < 6; i += 1) await addEvent();
+    const { worker } = makeWorker();
+    worker.start();
+    await vi.waitFor(() => expect(crm.received.length).toBe(1));
+
+    const started = Date.now();
+    await worker.stop();
+
+    expect(Date.now() - started).toBeLessThan(500); // six sequential sends would take ~900 ms
+    expect(crm.received.length).toBeLessThanOrEqual(2);
+  });
+
   describe('realistic outage across the 24 h boundary (attack-3 / final review)', () => {
     const HOUR = 3_600_000;
     const anomalies = () =>
@@ -582,7 +598,7 @@ describe('hardening: outbox (attack-2)', () => {
       expect(attemptedIds()).toEqual([b, c]);
     });
 
-    it('a newer snapshot for the head pair replaces it and the 24 h start again from the new head', async () => {
+    it('a newer snapshot for the head pair replaces it and inherits its first failure and attempts', async () => {
       crm.handler = (_req, res) => res.writeHead(503).end();
       const a = await addEvent({ idArticolo: 501 });
       const { worker, clock } = makeWorker();
@@ -595,8 +611,60 @@ describe('hardening: outbox (attack-2)', () => {
       expect((await eventRow(a)).stato).toBe('scartato');
       const row = await eventRow(newer);
       expect(row.stato).toBe('da_inviare');
-      expect(row.primo_fallimento_il).toBe(clock.now().toISOString());
+      expect(row.primo_fallimento_il).toBe(T0.toISOString()); // the CRM has been down since T0
+      expect(row.tentativi).toBe(2); // A's failed attempt plus the one just made
       expect(await anomalies()).toHaveLength(0);
+    });
+
+    it('CRM always down and a new snapshot of the head pair every hour: one anomaly after 24 h', async () => {
+      crm.handler = (_req, res) => res.writeHead(503).end();
+      await addEvent({ idArticolo: 601 });
+      const { worker, clock } = makeWorker();
+      const opened: number[] = [];
+
+      for (let hour = 0; hour <= 26; hour += 1) {
+        await worker.drain();
+        opened.push((await anomalies()).length);
+        clock.advance(HOUR);
+        await addEvent({ idArticolo: 601, fisica: hour });
+      }
+
+      expect(opened.slice(0, 25).every((n) => n === 0)).toBe(true); // up to and including T0+24h
+      expect(opened[25]).toBe(1); // first drain more than 24 h after the first failure
+      expect(opened[26]).toBe(1); // exactly one, the next rounds start a fresh day
+    });
+
+    it('the head pair is given up after 24 h even while events of other pairs keep arriving', async () => {
+      crm.handler = (_req, res) => res.writeHead(503).end();
+      const head = await addEvent({ idArticolo: 701 });
+      const { worker, clock } = makeWorker();
+
+      for (let hour = 0; hour <= 25; hour += 1) {
+        await worker.drain();
+        clock.advance(HOUR);
+        await addEvent({ idArticolo: 702 + hour });
+      }
+
+      expect((await eventRow(head)).stato).toBe('errore');
+      expect(await anomalies()).toHaveLength(1);
+    });
+
+    it('a malformed payload row does not block coalescing of the other events', async () => {
+      const older = await addEvent({ idArticolo: 801, fisica: 1 });
+      const newer = await addEvent({ idArticolo: 801, fisica: 2 });
+      const bad = await db
+        .insertInto('OUTBOX_EVENTO')
+        .values({ tipo: 'stock.cambiato', payload: '{not json' })
+        .returning('id_evento')
+        .executeTakeFirstOrThrow();
+      const { worker } = makeWorker();
+
+      await expect(worker.drain()).resolves.toBeGreaterThanOrEqual(1);
+
+      expect((await eventRow(older)).stato).toBe('scartato');
+      expect((await eventRow(newer)).stato).toBe('inviato');
+      expect((await eventRow(bad.id_evento)).stato).toBe('da_inviare');
+      expect((await eventRow(bad.id_evento)).tentativi).toBe(1);
     });
   });
 });

@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { type DB, SYSTEM_USER_EMAIL } from '@nbwms/db';
 import { openAnomaly, STOCK_CHANGED_EVENT } from '@nbwms/domain';
-import { type Kysely, type Selectable, sql } from 'kysely';
+import { type Kysely, type Selectable, sql, type Transaction } from 'kysely';
 import { ConfigError, type ServerConfig } from './config.js';
 
 // Outbox worker (design §Scelte tecniche "Outbox", "Firma avvisi"): delivers OUTBOX_EVENTO rows to
@@ -155,6 +155,7 @@ export class OutboxWorker {
     let failure: { error: unknown } | undefined;
     try {
       for (const event of due) {
+        if (this.stopped) break; // shutdown: the rest stays 'da_inviare' for the next start
         const reason = await this.send(event, webhookUrl, webhookSecret);
         if (reason === null) {
           await this.markSent(event);
@@ -183,29 +184,55 @@ export class OutboxWorker {
 
   /**
    * Events are absolute snapshots: of the due `stock.cambiato` events of one (article, site)
-   * only the newest is worth sending. The older ones become 'scartato'.
+   * only the newest is worth sending. The older ones become 'scartato', and the survivor
+   * inherits the oldest `primo_fallimento_il` and the highest attempt count of its group, so the
+   * 24 h give-up measures how long the CRM has been unreachable for the pair, not for one event.
+   * Rows with a malformed payload are left alone (`json_valid`): they cannot block the queue.
    */
   private async discardSupersededSnapshots(now: string): Promise<void> {
-    const isDue = sql`(prossimo_tentativo IS NULL OR prossimo_tentativo <= ${now})`;
-    const pair = sql`json_extract(payload, '$.id_articolo'), json_extract(payload, '$.id_sede')`;
-    await sql`
-      UPDATE OUTBOX_EVENTO SET stato = 'scartato'
-       WHERE stato = 'da_inviare' AND tipo = ${STOCK_CHANGED_EVENT} AND ${isDue}
-         AND id_evento NOT IN (
-           SELECT MAX(id_evento) FROM OUTBOX_EVENTO
-            WHERE stato = 'da_inviare' AND tipo = ${STOCK_CHANGED_EVENT} AND ${isDue}
-            GROUP BY ${pair})`.execute(this.db);
+    const due = (alias: string) =>
+      sql.raw(
+        `${alias}.stato = 'da_inviare' AND ${alias}.tipo = '${STOCK_CHANGED_EVENT}' AND json_valid(${alias}.payload) AND (${alias}.prossimo_tentativo IS NULL OR ${alias}.prossimo_tentativo <= '${now}')`,
+      );
+    const pair = (alias: string) =>
+      sql.raw(
+        `CASE WHEN json_valid(${alias}.payload) THEN json_extract(${alias}.payload, '$.id_articolo') || ':' || json_extract(${alias}.payload, '$.id_sede') END`,
+      );
+    await this.db.transaction().execute(async (trx) => {
+      await sql`
+        UPDATE OUTBOX_EVENTO AS s SET
+          primo_fallimento_il = (SELECT MIN(g.primo_fallimento_il) FROM OUTBOX_EVENTO g
+                                  WHERE ${due('g')} AND ${pair('g')} = ${pair('s')}),
+          tentativi = (SELECT MAX(g.tentativi) FROM OUTBOX_EVENTO g
+                        WHERE ${due('g')} AND ${pair('g')} = ${pair('s')})
+         WHERE ${due('s')} AND ${pair('s')} IS NOT NULL
+           AND s.id_evento = (SELECT MAX(g.id_evento) FROM OUTBOX_EVENTO g
+                               WHERE ${due('g')} AND ${pair('g')} = ${pair('s')})
+           AND EXISTS (SELECT 1 FROM OUTBOX_EVENTO g
+                        WHERE ${due('g')} AND ${pair('g')} = ${pair('s')}
+                          AND g.id_evento < s.id_evento)`.execute(trx);
+      await sql`
+        UPDATE OUTBOX_EVENTO AS s SET stato = 'scartato'
+         WHERE ${due('s')} AND ${pair('s')} IS NOT NULL
+           AND s.id_evento < (SELECT MAX(g.id_evento) FROM OUTBOX_EVENTO g
+                               WHERE ${due('g')} AND ${pair('g')} = ${pair('s')})`.execute(trx);
+    });
   }
 
   /** Returns null on success, otherwise a short failure reason (never contains the secret). */
   private async send(event: OutboxRow, url: string, secret: string): Promise<string | null> {
-    const body = JSON.stringify({
-      id: event.id_evento,
-      sequenza: event.id_evento,
-      tipo: event.tipo,
-      creato_il: event.creato_il,
-      dati: JSON.parse(event.payload) as unknown,
-    });
+    let body: string;
+    try {
+      body = JSON.stringify({
+        id: event.id_evento,
+        sequenza: event.id_evento,
+        tipo: event.tipo,
+        creato_il: event.creato_il,
+        dati: JSON.parse(event.payload) as unknown,
+      });
+    } catch {
+      return 'payload non valido'; // a corrupted row is retried, then given up: it never blocks
+    }
     const timestamp = Math.floor(this.clock.now().getTime() / 1000);
     try {
       const response = await this.fetchImpl(url, {
@@ -293,7 +320,7 @@ export class OutboxWorker {
         .select('id_utente')
         .where('email', '=', SYSTEM_USER_EMAIL)
         .executeTakeFirstOrThrow();
-      const payload = JSON.parse(first.event.payload) as { id_sede: number };
+      const idSede = await siteOf(trx, givenUp);
       const range =
         givenUp.length === 1
           ? `evento ${first.event.id_evento}`
@@ -301,12 +328,30 @@ export class OutboxWorker {
       await openAnomaly(trx, {
         tipo: ANOMALY_TYPE,
         contesto: ANOMALY_CONTEXT,
-        idSede: payload.id_sede,
+        idSede,
         idUtente: user.id_utente,
         descrizione: `Avviso CRM non consegnato: ${range} abbandonat${givenUp.length === 1 ? 'o' : 'i'} dopo oltre 24 ore di tentativi falliti. Ultimo errore: ${last.reason}`,
       });
     });
   }
+}
+
+/** Site of the first given-up event with a readable payload, else the first site. */
+async function siteOf(trx: Transaction<DB>, givenUp: readonly GivenUp[]): Promise<number> {
+  for (const { event } of givenUp) {
+    try {
+      const { id_sede: idSede } = JSON.parse(event.payload) as { id_sede?: unknown };
+      if (typeof idSede === 'number') return idSede;
+    } catch {
+      // corrupted payload: try the next event
+    }
+  }
+  const site = await trx
+    .selectFrom('SEDE')
+    .select('id_sede')
+    .orderBy('id_sede')
+    .executeTakeFirstOrThrow();
+  return site.id_sede;
 }
 
 function describeError(error: unknown, secret: string): string {
