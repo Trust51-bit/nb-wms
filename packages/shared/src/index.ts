@@ -33,6 +33,13 @@ export {
   updateLocationSchema,
 } from './schemas/locations.js';
 export {
+  MASTER_DATA_TYPES,
+  type MasterDataOf,
+  type MasterDataType,
+  type UpsertMasterDataInput,
+  upsertMasterDataSchema,
+} from './schemas/master-data.js';
+export {
   type AdjustAuthorizedInput,
   adjustAuthorizedSchema,
   type BlockStockInput,

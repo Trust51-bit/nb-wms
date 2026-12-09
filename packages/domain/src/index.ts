@@ -8,6 +8,7 @@ export {
   type ImportLocationsResult,
   UpdateLocation,
 } from './commands/locations.js';
+export { UpsertMasterData, type UpsertMasterDataResult } from './commands/master-data.js';
 export type { MovementResult } from './commands/movement.js';
 export {
   ReleaseReservation,
@@ -26,6 +27,11 @@ export {
   defineCommand,
   executeCommand,
 } from './engine.js';
+export {
+  type BalanceDivergence,
+  type ReconcileReport,
+  reconcileBalances,
+} from './jobs/reconcile.js';
 export {
   type BalanceChange,
   balanceChanges,
