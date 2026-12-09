@@ -9,6 +9,7 @@ import * as m0007 from './0007_viste.js';
 import * as m0008 from './0008_dati_base.js';
 import * as m0009 from './0009_comandi_outbox_sistema.js';
 import * as m0010 from './0010_outbox_primo_fallimento.js';
+import * as m0011 from './0011_cliente_permanente.js';
 
 /** All migrations, keyed by name; Kysely applies them in alphanumeric order. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -22,6 +23,7 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0008_dati_base': m0008,
   '0009_comandi_outbox_sistema': m0009,
   '0010_outbox_primo_fallimento': m0010,
+  '0011_cliente_permanente': m0011,
 };
 
 /** Master data tables (0001) plus the 44 tables of model v3 (0002-0006) and the command log (0009). */

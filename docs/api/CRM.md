@@ -79,6 +79,8 @@ curl -X PUT "$U/api/v1/anagrafiche/corrieri/3" -H "$H" -H 'Content-Type: applica
 
 **clienti** — `tipo` (`privato`|`azienda`), `ragione_sociale`, `nome?`, `cognome?`, `telefono?`, `email?`, `indirizzo?`, `cap?` (5 caratteri), `citta?`, `provincia?` (2 caratteri), `partita_iva?`, `codice_fiscale?`, `stato?` (`da_validare`|`da_completare`|`attivo`|`disattivato`)
 
+> `id_cliente` è l'identificativo permanente del CRM: il WMS non cancella mai un cliente e non ne cambia l'id (per toglierlo dall'uso si invia `stato: disattivato`). `telefono` ed `email` possono essere uguali su più clienti (familiari, centralino, segreteria): il WMS non li usa per riconoscere la persona (T-19).
+
 ```bash
 curl -X PUT "$U/api/v1/anagrafiche/clienti/100" -H "$H" -H 'Content-Type: application/json' \
   -d '{"tipo":"azienda","ragione_sociale":"Rossi Informatica Srl","partita_iva":"01234567890","cap":"20100","citta":"Milano","provincia":"MI","stato":"attivo"}'
