@@ -1,5 +1,15 @@
 export const PACKAGE = '@nbwms/domain';
 export { type AnomalyInput, openAnomaly } from './anomalies.js';
+export type { MovementResult } from './commands/movement.js';
+export {
+  ReleaseReservation,
+  type ReleaseReservationResult,
+  Reserve,
+  type ReserveResult,
+} from './commands/reservations.js';
+export { ReverseMovement, type ReverseResult } from './commands/reverse.js';
+export { AdjustAuthorized, BlockStock, MoveStock, ReleaseStock } from './commands/stock.js';
+export { checkUncoveredReservations } from './commands/uncovered.js';
 export {
   type AuditInfo,
   type CommandContext,
@@ -13,10 +23,12 @@ export {
   balanceChanges,
   CAUSALI,
   type Causale,
+  inverseOf,
   type MovementInput,
   nextQuantity,
   STATI,
   type Stato,
+  validateReversal,
   validateTransition,
 } from './ledger/rules.js';
 export {

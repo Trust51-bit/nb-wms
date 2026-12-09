@@ -1,4 +1,4 @@
-import { DomainError, QTY_TOLERANCE, roundQty } from '@nbwms/shared';
+import { DomainError, QTY_TOLERANCE, roundQty, STOCK_STATES, type StockState } from '@nbwms/shared';
 
 // Pure ledger rules: which movements are allowed and how they change balances.
 // Source: comments on MOVIMENTO_STOCK in db/schema_wms_unificato_v3.sql, CONTEXT §7 R-21, R-23.
@@ -14,8 +14,8 @@ export const CAUSALI = [
 ] as const;
 export type Causale = (typeof CAUSALI)[number];
 
-export const STATI = ['controllo', 'disponibile', 'bloccato'] as const;
-export type Stato = (typeof STATI)[number];
+export const STATI = STOCK_STATES;
+export type Stato = StockState;
 
 /** One stock movement as requested by a command (before the ledger resolves sites). */
 export type MovementInput = {
@@ -156,9 +156,65 @@ function checkBlockReason(m: ResolvedMovement): void {
   if (m.tipo === 'STOCK_BLOCK' && m.motivoBlocco === undefined) {
     throw notAllowed(m, 'manca il motivo del blocco');
   }
+  checkBlockReasonTarget(m);
+}
+
+function checkBlockReasonTarget(m: ResolvedMovement): void {
   if (m.motivoBlocco !== undefined && m.statoA !== 'bloccato') {
     throw notAllowed(m, 'il motivo del blocco vale solo per merce bloccata');
   }
+}
+
+/** Entries and exits reverse into each other; the other causali keep their type. */
+const INVERSE_CAUSALE: Record<Causale, Causale> = {
+  INBOUND: 'OUTBOUND',
+  OUTBOUND: 'INBOUND',
+  ADJUSTMENT_IN: 'ADJUSTMENT_OUT',
+  ADJUSTMENT_OUT: 'ADJUSTMENT_IN',
+  TRANSFER: 'TRANSFER',
+  STOCK_BLOCK: 'STOCK_BLOCK',
+  STOCK_RELEASE: 'STOCK_RELEASE',
+};
+
+/** The movement that undoes `original` (R-20): same goods, source and destination swapped. */
+export function inverseOf(original: MovementInput): MovementInput {
+  const m = resolveMovement(original);
+  return {
+    tipo: INVERSE_CAUSALE[m.tipo],
+    idArticolo: m.idArticolo,
+    ...(m.idUnitaProdotto === undefined ? {} : { idUnitaProdotto: m.idUnitaProdotto }),
+    quantita: roundQty(m.quantita),
+    ...(m.idUbicazioneA === undefined ? {} : { idUbicazioneDa: m.idUbicazioneA }),
+    ...(m.idUbicazioneDa === undefined ? {} : { idUbicazioneA: m.idUbicazioneDa }),
+    ...(m.statoA === undefined ? {} : { statoDa: m.statoA }),
+    ...(m.statoDa === undefined ? {} : { statoA: m.statoDa }),
+  };
+}
+
+const REVERSAL_KEYS = [
+  'tipo',
+  'idArticolo',
+  'idUnitaProdotto',
+  'idUbicazioneDa',
+  'idUbicazioneA',
+  'statoDa',
+  'statoA',
+] as const;
+
+/**
+ * A reversal is validated against the movement it reverses, not the transition table:
+ * it must be its exact inverse (R-20). Balances (R-21) and locations are still checked
+ * by the ledger when it is applied.
+ */
+export function validateReversal(input: MovementInput, original: MovementInput): void {
+  checkQuantity(input.quantita);
+  const m = resolveMovement(input);
+  const expected = resolveMovement(inverseOf(original));
+  const differs =
+    REVERSAL_KEYS.some((key) => m[key] !== expected[key]) ||
+    roundQty(m.quantita) !== expected.quantita;
+  if (differs) throw notAllowed(m, 'lo storno deve essere esattamente opposto al movimento');
+  checkBlockReasonTarget(m);
 }
 
 /** Balance deltas of a validated movement: minus at the source, plus at the destination. */

@@ -181,3 +181,43 @@ export async function seedStock(
     ]),
   );
 }
+
+let userCounter = 0;
+
+/** Creates an active user with the given role in the main site and returns its actor. */
+export async function createActor(fx: Fixture, role: NonNullable<Actor['role']>): Promise<Actor> {
+  userCounter += 1;
+  const ruolo = await fx.db
+    .selectFrom('RUOLO')
+    .select('id_ruolo')
+    .where('codice', '=', role)
+    .executeTakeFirstOrThrow();
+  const row = await fx.db
+    .insertInto('UTENTE')
+    .values({
+      nome: role,
+      cognome: `Prova${userCounter}`,
+      email: `${role}${userCounter}@nbwms.test`,
+      password_hash: '!',
+      id_ruolo: ruolo.id_ruolo,
+      id_sede: fx.siteId,
+    })
+    .returning('id_utente')
+    .executeTakeFirstOrThrow();
+  return { kind: 'utente', userId: row.id_utente, role };
+}
+
+/** Creates a customer order (with its customer) in the main site and returns the order id. */
+export async function createOrder(fx: Fixture, codice: string): Promise<number> {
+  const cliente = await fx.db
+    .insertInto('CLIENTE')
+    .values({ tipo: 'azienda', ragione_sociale: `Cliente ${codice}` })
+    .returning('id_cliente')
+    .executeTakeFirstOrThrow();
+  const row = await fx.db
+    .insertInto('ORDINE_CLIENTE')
+    .values({ codice, id_cliente: cliente.id_cliente, id_sede_lavoro: fx.siteId })
+    .returning('id_ordine')
+    .executeTakeFirstOrThrow();
+  return row.id_ordine;
+}

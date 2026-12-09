@@ -1,6 +1,7 @@
 import type { DB } from '@nbwms/db';
 import { type Actor, DomainError, type Origin, roundQty } from '@nbwms/shared';
 import type { Transaction } from 'kysely';
+import { loadReversibleMovement } from './reversal.js';
 import {
   type BalanceChange,
   balanceChanges,
@@ -8,6 +9,7 @@ import {
   nextQuantity,
   type ResolvedMovement,
   resolveMovement,
+  validateReversal,
   validateTransition,
 } from './rules.js';
 import { checkUnitRequirement, type Destination, loadUnit, moveUnit } from './units.js';
@@ -54,7 +56,7 @@ async function applyMovement(
   input: MovementInput,
   sequence: number,
 ): Promise<{ id: number; pairs: StockPair[] }> {
-  validateTransition(input);
+  await validate(trx, input);
   const m = resolveMovement(input);
   checkUnitRequirement(m, await isSerialArticle(trx, m.idArticolo));
   const locations = await loadLocations(trx, m);
@@ -71,6 +73,15 @@ async function applyMovement(
   if (site === undefined) throw new Error('Ledger invariant: a movement has at least one location');
   const id = await insertMovement(trx, ctx, m, site, `${ctx.idempotencyKey}#${sequence}`);
   return { id, pairs: pairsOf(m.idArticolo, locations) };
+}
+
+/** Normal movements follow the transition table; reversals must invert their original. */
+async function validate(trx: Transaction<DB>, input: MovementInput): Promise<void> {
+  if (input.idMovimentoStornato === undefined) {
+    validateTransition(input);
+    return;
+  }
+  validateReversal(input, await loadReversibleMovement(trx, input.idMovimentoStornato));
 }
 
 function pairsOf(idArticolo: number, locations: Locations): StockPair[] {

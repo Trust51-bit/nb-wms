@@ -18,4 +18,23 @@ export {
   type Scope,
 } from './permissions.js';
 export { QTY_TOLERANCE, roundQty } from './quantity.js';
+export {
+  type AdjustAuthorizedInput,
+  adjustAuthorizedSchema,
+  type BlockStockInput,
+  blockStockSchema,
+  MIN_REASON_LENGTH,
+  type MoveStockInput,
+  moveStockSchema,
+  type ReleaseReservationInput,
+  type ReleaseStockInput,
+  type ReserveInput,
+  type ReverseMovementInput,
+  releaseReservationSchema,
+  releaseStockSchema,
+  reserveSchema,
+  reverseMovementSchema,
+  STOCK_STATES,
+  type StockState,
+} from './schemas/stock.js';
 export { z } from './zod.js';
