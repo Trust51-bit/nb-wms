@@ -25,7 +25,7 @@ const upsert = (tipo: string, dati: Record<string, unknown>) =>
   upsertMasterDataSchema.safeParse({ tipo, id: 1, dati });
 
 describe('I-1 quantity bounds (attack-1) and A2-I1 tiny quantities', () => {
-  it.each([1e308, 1e21, 9007199254740993, 1_000_000_001])('I-1 rejects %s', (quantita) => {
+  it.each([1e308, 1e21, 9007199254740992, 1_000_000_001])('I-1 rejects %s', (quantita) => {
     expect(reserve({ quantita }).success).toBe(false);
   });
   it.each([0.0004, 0.0005, 1e-9, 1.2345, 0.5004])(
