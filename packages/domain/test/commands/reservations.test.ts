@@ -203,6 +203,30 @@ describe('reservation commands', () => {
     });
   });
 
+  describe('Reserve on cancelled orders', () => {
+    it('refuses an order in stato annullato with an Italian message', async () => {
+      await seedBulk(5, fx.locations.shelfA);
+      const order = await createOrder(fx, 'OC-ANN');
+      await fx.db
+        .updateTable('ORDINE_CLIENTE')
+        .set({ stato: 'annullato' })
+        .where('id_ordine', '=', order)
+        .execute();
+
+      const error = await failure(reserveBulk(1, { id_ordine_cliente: order }));
+
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+      expect(error.fields?.id_ordine_cliente).toMatch(/annullato/);
+      expect(await fx.db.selectFrom('RISERVA').select('id_riserva').execute()).toHaveLength(0);
+    });
+
+    it('still reserves against a confirmed order', async () => {
+      await seedBulk(5, fx.locations.shelfA);
+      const order = await createOrder(fx, 'OC-OK');
+      await reserveBulk(1, { id_ordine_cliente: order });
+    });
+  });
+
   describe('ReleaseReservation', () => {
     it('release → rilasciata', async () => {
       await seedBulk(5, fx.locations.shelfA);

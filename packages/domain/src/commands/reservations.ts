@@ -109,16 +109,28 @@ function checkWholeUnits(quantita: number): void {
   );
 }
 
+const CANCELLED_ORDER = 'annullato';
+
 async function checkOrder(trx: Transaction<DB>, idOrdine: number): Promise<void> {
   const order = await trx
     .selectFrom('ORDINE_CLIENTE')
-    .select('id_ordine')
+    .select('stato')
     .where('id_ordine', '=', idOrdine)
     .executeTakeFirst();
-  if (order !== undefined) return;
-  throw new DomainError('RIFERIMENTO_MANCANTE', "L'ordine cliente indicato non esiste.", {
-    fields: { id_ordine_cliente: 'Ordine cliente non trovato' },
-  });
+  if (order === undefined) {
+    throw new DomainError('RIFERIMENTO_MANCANTE', "L'ordine cliente indicato non esiste.", {
+      fields: { id_ordine_cliente: 'Ordine cliente non trovato' },
+    });
+  }
+  if (order.stato === CANCELLED_ORDER) {
+    throw new DomainError(
+      'ERRORE_VALIDAZIONE',
+      "L'ordine cliente è annullato: non si può riservare merce.",
+      {
+        fields: { id_ordine_cliente: 'Ordine annullato' },
+      },
+    );
+  }
 }
 
 /** A unit is reservable when it is available in the site and not reserved yet. */

@@ -27,7 +27,7 @@ nbwms token crea --nome crm --ambiti wms:read,wms:anagrafiche --scade 2027-12-31
 |---|---|
 | `wms:read` | tutte le letture (giacenze, disponibilità, movimenti, ubicazioni, riserve) |
 | `wms:anagrafiche` | invio delle anagrafiche (`PUT /anagrafiche/...`) |
-| `wms:stock` | comandi `reserve` e `release-reservation` |
+| `wms:stock` | comandi `reserve` e `release-reservation`, ma anche `move-stock`, `block-stock` e `release-stock` (spostamenti, blocchi e sblocchi di merce): non darlo al CRM se deve solo gestire le riserve |
 | `wms:admin` | comandi sulle ubicazioni, `adjust-authorized` e `reverse-movement` (di norma non serve al CRM) |
 
 Un ambito non ne implica un altro. Senza l'ambito necessario la risposta è `403 NON_AUTORIZZATO`.
@@ -140,7 +140,7 @@ curl -X POST "$U/api/v1/comandi/release-reservation" -H "$H" -H 'Content-Type: a
   -d '{"id_riserva":77,"motivo":"ordine annullato"}'
 ```
 
-`reserve` richiede `wms:stock`; rifiuta (`422 RISERVA_OLTRE_DISPONIBILE`) se la quantità supera la `libera`. Per un articolo serializzato la quantità deve essere intera. Gli altri comandi (spostamenti, blocchi, rettifiche, storni, ubicazioni) sono per il magazzino: l'elenco completo è nell'OpenAPI.
+`reserve` richiede `wms:stock`; rifiuta (`422 RISERVA_OLTRE_DISPONIBILE`) se la quantità supera la `libera`, e rifiuta (`400 ERRORE_VALIDAZIONE`, campo `id_ordine_cliente`) un ordine già in stato `annullato`. **Annullare un ordine non rilascia le sue riserve**: il CRM deve chiamare `release-reservation` per ciascuna riserva dell'ordine (si trovano con `GET /api/v1/riserve?id_ordine_cliente=...&stato=attiva`). Per un articolo serializzato la quantità deve essere intera. Gli altri comandi (spostamenti, blocchi, rettifiche, storni, ubicazioni) sono per il magazzino: l'elenco completo è nell'OpenAPI.
 
 ## 5. Ricevere gli avvisi (webhook)
 
