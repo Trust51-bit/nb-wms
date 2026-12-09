@@ -34,6 +34,16 @@ export function signPayload(secret: string, timestamp: number, body: string): st
   return `sha256=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
 }
 
+/** A webhook URL without a signing secret is a configuration error: nothing goes out unsigned. */
+export function assertWebhookSecret(config: Pick<ServerConfig, 'crm'>): void {
+  const { webhookUrl, webhookSecret } = config.crm;
+  if (webhookUrl !== undefined && (webhookSecret === undefined || webhookSecret === '')) {
+    throw new ConfigError(
+      'Il webhook CRM è configurato ma manca il segreto di firma (NBWMS_CRM_WEBHOOK_SECRET): gli avvisi non vengono mai inviati senza firma.',
+    );
+  }
+}
+
 type OutboxRow = Selectable<DB['OUTBOX_EVENTO']>;
 type GivenUp = { event: OutboxRow; reason: string };
 
@@ -62,12 +72,7 @@ export class OutboxWorker {
     this.config = config;
     this.clock = clock;
     this.fetchImpl = fetchImpl;
-    const { webhookUrl, webhookSecret } = config.crm;
-    if (webhookUrl !== undefined && (webhookSecret === undefined || webhookSecret === '')) {
-      throw new ConfigError(
-        'Il webhook CRM è configurato ma manca il segreto di firma (NBWMS_CRM_WEBHOOK_SECRET): gli avvisi non vengono mai inviati senza firma.',
-      );
-    }
+    assertWebhookSecret(config);
     this.pollMs = options.pollMs ?? POLL_INTERVAL_MS;
     this.onError = options.onError ?? (() => {});
   }

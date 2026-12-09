@@ -9,9 +9,11 @@ import { main } from '../src/cli.js';
 let dir: string;
 let dbPath: string;
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'nbwms-cli-'));
   dbPath = join(dir, 'nbwms.sqlite');
+  // CLI commands never create a database (only `serve` does): start from an existing one.
+  await withDb(async () => {});
 });
 
 afterEach(() => {

@@ -2,6 +2,7 @@ import { isBusyError } from '@nbwms/db';
 import type { ApiError, ErrorCode, z } from '@nbwms/shared';
 import { DomainError } from '@nbwms/shared';
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import { DatabaseLostError } from './db-watch.js';
 
 // One error envelope for every failure (design §"Forma di un comando"):
 // { ok: false, errore: { codice, messaggio, campi? } }. Unexpected errors become a generic
@@ -84,6 +85,17 @@ export function handleError(
 ): FastifyReply {
   if (error instanceof DomainError) {
     return reply.status(statusOf(error.code)).send(errorBody(error));
+  }
+  if (error instanceof DatabaseLostError) {
+    request.log.error({ err: error }, 'database file lost');
+    const lost: ApiError = {
+      ok: false,
+      errore: {
+        codice: 'ERRORE_INTERNO',
+        messaggio: 'Il database non è più disponibile: il server si sta arrestando.',
+      },
+    };
+    return reply.status(HTTP_UNAVAILABLE).send(lost);
   }
   const status = 'statusCode' in error ? error.statusCode : undefined;
   if (status !== undefined && status >= HTTP_BAD_REQUEST && status < HTTP_INTERNAL) {

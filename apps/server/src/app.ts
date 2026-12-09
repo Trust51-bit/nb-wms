@@ -25,6 +25,10 @@ export type AppDeps = {
   onCommitted?: () => void;
   /** Fastify logger: off unless asked (tests), on in `nbwms serve`. */
   logger?: boolean;
+  /** Where the logger writes (the CLI uses stderr, keeping stdout for human messages). */
+  logStream?: NodeJS.WritableStream;
+  /** Throws when the database file was deleted or replaced: every request is then refused. */
+  assertDatabaseIntact?: () => void;
 };
 
 /** Headers that must never reach the log. */
@@ -34,7 +38,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify({
     bodyLimit: BODY_LIMIT_BYTES,
     requestTimeout: REQUEST_TIMEOUT_MS,
-    logger: deps.logger === true ? { level: 'info', redact: REDACTED } : false,
+    logger:
+      deps.logger === true
+        ? {
+            level: 'info',
+            redact: REDACTED,
+            ...(deps.logStream === undefined ? {} : { stream: deps.logStream }),
+          }
+        : false,
     clientErrorHandler: replyToClientError,
     // Bad URL encoding and the like are raised before any route: keep the envelope.
     frameworkErrors: (_error, _request, reply: FastifyReply) =>
@@ -54,6 +65,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       .status(404)
       .send(errorBody(new DomainError('NON_TROVATO', 'Risorsa non trovata.')));
   });
+  const assertDatabaseIntact = deps.assertDatabaseIntact;
+  if (assertDatabaseIntact !== undefined)
+    app.addHook('onRequest', async () => assertDatabaseIntact());
   app.addHook('onRequest', originGuard(deps.config.allowedOrigins));
   registerOpenApiRoute(app);
   const routeDeps = routeDepsOf(deps, app.log);

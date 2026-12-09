@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { type DB, migrateToLatest, openDatabase } from '@nbwms/db';
 import { reconcileBalances } from '@nbwms/domain';
-import { DomainError, type Scope } from '@nbwms/shared';
+import { canonicalId, DomainError, type Scope } from '@nbwms/shared';
 import type { Kysely } from 'kysely';
 import {
   createToken,
@@ -11,10 +13,13 @@ import {
   revokeToken,
   type TokenSummary,
 } from './auth.js';
-import { ConfigError, loadConfig, type ServerConfig } from './config.js';
-import { OutboxWorker, purgeOutbox } from './outbox-worker.js';
+import { ConfigError, DEFAULT_DB_PATH, loadConfig, type ServerConfig } from './config.js';
+import { assertWebhookSecret, OutboxWorker, purgeOutbox } from './outbox-worker.js';
 import { scheduleDaily } from './scheduler.js';
 import { startServer } from './server.js';
+import { createShutdown } from './shutdown.js';
+import { asStartupError, StartupError } from './startup-errors.js';
+import { guardOutput, stdoutHasFailed, writeConfirmed, writeLine } from './stdio.js';
 
 // `nbwms` command line (design §Obiettivi 8): serve, token crea|revoca|elenco, verifica-saldi.
 // Messages are Italian; the clear token is printed once, by `token crea` only.
@@ -24,6 +29,10 @@ export type CliIo = {
   env: Readonly<Record<string, string | undefined>>;
   stdout: (line: string) => void;
   stderr: (line: string) => void;
+  /** Like stdout, but resolves only when the text was delivered and rejects when it was not. */
+  stdoutConfirmed?: (text: string) => Promise<void>;
+  /** True once a write to stdout failed (closed pipe). */
+  outputFailed?: () => boolean;
 };
 
 export const EXIT_OK = 0;
@@ -32,6 +41,8 @@ export const EXIT_USAGE = 2;
 
 const TOKEN_NAME = /^[a-z0-9][a-z0-9-]{0,49}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const IDLE_SWEEP_MS = 200;
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 
 const USAGE = [
   'Uso:',
@@ -40,18 +51,25 @@ const USAGE = [
   '  nbwms token revoca <id> [--config file.json]',
   '  nbwms token elenco [--config file.json]',
   '  nbwms verifica-saldi [--config file.json]',
+  '  nbwms --help',
+  '',
+  'Il database è quello indicato da NBWMS_DB (o "dbPath" nel file di configurazione);',
+  `se manca è ${DEFAULT_DB_PATH} nella cartella corrente. Solo "serve" crea un database nuovo.`,
 ].join('\n');
 
 class UsageError extends Error {}
 
 const defaultIo: CliIo = {
   env: process.env,
-  stdout: (line) => process.stdout.write(`${line}\n`),
-  stderr: (line) => process.stderr.write(`${line}\n`),
+  stdout: (line) => writeLine(process.stdout, line),
+  stderr: (line) => writeLine(process.stderr, line),
+  stdoutConfirmed: (text) => writeConfirmed(process.stdout, text),
+  outputFailed: stdoutHasFailed,
 };
 
 /** Runs one CLI invocation and returns the exit code (0 ok, 1 failure, 2 usage). */
 export async function main(argv: readonly string[], io: CliIo = defaultIo): Promise<number> {
+  if (io === defaultIo) guardOutput();
   try {
     return await dispatch(argv, io);
   } catch (error) {
@@ -59,31 +77,128 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
   }
 }
 
-async function dispatch(argv: readonly string[], io: CliIo): Promise<number> {
-  const { values, positionals } = parseArgs({
+const OPTION_NAMES = ['config', 'nome', 'ambiti', 'scade'] as const;
+
+type Parsed = {
+  options: Partial<Record<(typeof OPTION_NAMES)[number], string>>;
+  positionals: string[];
+  help: boolean;
+};
+
+function parseCommandLine(argv: readonly string[]): Parsed {
+  let parsed: ReturnType<typeof parseRaw>;
+  try {
+    parsed = parseRaw(argv);
+  } catch (error) {
+    if (isParseArgsError(error)) throw new UsageError(describeParseError(error as Error));
+    throw error;
+  }
+  const options: Parsed['options'] = {};
+  for (const name of OPTION_NAMES) {
+    const given = parsed.values[name];
+    if (given === undefined) continue;
+    if (given.length > 1) throw new UsageError(`L’opzione --${name} è indicata più di una volta.`);
+    options[name] = given[0] as string;
+  }
+  return { options, positionals: parsed.positionals, help: parsed.values.help === true };
+}
+
+function parseRaw(argv: readonly string[]) {
+  return parseArgs({
     args: [...argv],
     allowPositionals: true,
     options: {
-      config: { type: 'string' },
-      nome: { type: 'string' },
-      ambiti: { type: 'string' },
-      scade: { type: 'string' },
+      config: { type: 'string', multiple: true },
+      nome: { type: 'string', multiple: true },
+      ambiti: { type: 'string', multiple: true },
+      scade: { type: 'string', multiple: true },
+      help: { type: 'boolean', short: 'h' },
     },
   });
-  const [command, sub, ...rest] = positionals;
-  const config = loadConfig(values.config, io.env);
-  if (command === 'serve') return serve(config, io);
-  if (command === 'verifica-saldi') return withDb(config, (db) => verifyBalances(db, io));
+}
+
+/** node:util's English parse errors, in Italian. */
+function describeParseError(error: Error): string {
+  const option = /'([^']+)'/.exec(error.message)?.[1]?.replace(/ <value>$/, '') ?? '';
+  const code = (error as Error & { code?: string }).code;
+  if (code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') return `Opzione sconosciuta: ${option}`;
+  if (/does not take an argument/.test(error.message)) {
+    return `L’opzione ${option} non accetta un valore.`;
+  }
+  if (code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE') {
+    return `Manca il valore dell’opzione ${option} (un valore che inizia con "-" va scritto ${option}=valore).`;
+  }
+  return 'Argomenti non validi.';
+}
+
+type Command =
+  | { kind: 'serve' }
+  | { kind: 'verifica-saldi' }
+  | { kind: 'token-crea'; input: TokenInput }
+  | { kind: 'token-revoca'; id: number }
+  | { kind: 'token-elenco' };
+
+/** Checks the words and flags of the command line: no config file or database is touched. */
+function parseCommand(parsed: Parsed): Command {
+  const [command, sub, ...rest] = parsed.positionals;
+  const expectNoMore = (extra: readonly string[]) => {
+    if (extra.length > 0) throw new UsageError(`Argomenti inattesi: ${extra.join(' ')}`);
+  };
+  if (command === 'serve') {
+    expectNoMore(parsed.positionals.slice(1));
+    return { kind: 'serve' };
+  }
+  if (command === 'verifica-saldi') {
+    expectNoMore(parsed.positionals.slice(1));
+    return { kind: 'verifica-saldi' };
+  }
   if (command === 'token' && sub === 'crea') {
-    const input = tokenInput(values);
-    return withDb(config, (db) => createTokenCommand(db, input, io));
+    expectNoMore(rest);
+    return { kind: 'token-crea', input: tokenInput(parsed.options) };
   }
   if (command === 'token' && sub === 'revoca') {
-    const id = tokenId(rest[0]);
-    return withDb(config, (db) => revokeTokenCommand(db, id, io));
+    expectNoMore(rest.slice(1));
+    return { kind: 'token-revoca', id: tokenId(rest[0]) };
   }
-  if (command === 'token' && sub === 'elenco') return withDb(config, (db) => listCommand(db, io));
-  throw new UsageError(`Comando sconosciuto: ${positionals.join(' ') || '(nessuno)'}`);
+  if (command === 'token' && sub === 'elenco') {
+    expectNoMore(rest);
+    return { kind: 'token-elenco' };
+  }
+  throw new UsageError(`Comando sconosciuto: ${parsed.positionals.join(' ') || '(nessuno)'}`);
+}
+
+async function dispatch(argv: readonly string[], io: CliIo): Promise<number> {
+  const parsed = parseCommandLine(argv);
+  if (parsed.help) {
+    io.stdout(USAGE);
+    return EXIT_OK;
+  }
+  const command = parseCommand(parsed);
+  const config = loadConfig(parsed.options.config, io.env);
+  if (command.kind === 'serve') return serve(config, io);
+  const code = await runDatabaseCommand(command, config, io);
+  if (code === EXIT_OK && io.outputFailed?.() === true) {
+    io.stderr('Impossibile scrivere sull’output (chiuso o non disponibile).');
+    return EXIT_FAILURE;
+  }
+  return code;
+}
+
+function runDatabaseCommand(
+  command: Exclude<Command, { kind: 'serve' }>,
+  config: ServerConfig,
+  io: CliIo,
+): Promise<number> {
+  switch (command.kind) {
+    case 'verifica-saldi':
+      return withDb(config, (db) => verifyBalances(db, io));
+    case 'token-crea':
+      return withDb(config, (db) => createTokenCommand(db, command.input, io));
+    case 'token-revoca':
+      return withDb(config, (db) => revokeTokenCommand(db, command.id, io));
+    case 'token-elenco':
+      return withDb(config, (db) => listCommand(db, io));
+  }
 }
 
 type TokenInput = { nome: string; ambiti: Scope[]; scadeIl?: string };
@@ -93,10 +208,14 @@ function tokenInput(values: { nome?: string; ambiti?: string; scade?: string }):
   if (!TOKEN_NAME.test(nome)) {
     throw new UsageError('--nome obbligatorio: lettere minuscole, cifre e trattini (max 50).');
   }
-  const ambiti = (values.ambiti ?? '')
-    .split(',')
-    .map((scope) => scope.trim())
-    .filter(Boolean);
+  const ambiti = [
+    ...new Set(
+      (values.ambiti ?? '')
+        .split(',')
+        .map((scope) => scope.trim())
+        .filter(Boolean),
+    ),
+  ];
   const unknown = ambiti.filter((scope) => !isScope(scope));
   if (ambiti.length === 0 || unknown.length > 0) {
     throw new UsageError(
@@ -124,17 +243,30 @@ function endOfDay(date: string): string {
 }
 
 function tokenId(value: string | undefined): number {
-  const id = Number(value);
-  if (value === undefined || !Number.isSafeInteger(id) || id <= 0) {
-    throw new UsageError('Indica l’id numerico del token da revocare.');
+  const parsed = canonicalId.safeParse(value);
+  if (!parsed.success) {
+    throw new UsageError('Indica l’id del token da revocare: solo cifre, senza zeri iniziali.');
   }
-  return id;
+  return parsed.data;
 }
 
+/** Opens an EXISTING database (only `serve` creates one) and migrates it. */
 async function withDb(config: ServerConfig, fn: (db: Kysely<DB>) => Promise<number>) {
-  const handle = openDatabase(config.dbPath);
+  const path = resolve(config.dbPath);
+  if (!existsSync(path)) {
+    throw new StartupError(
+      `Database non trovato: ${path}. Controlla NBWMS_DB (o "dbPath" nel file di configurazione); solo "nbwms serve" crea un database nuovo.`,
+    );
+  }
+  let handle: ReturnType<typeof openDatabase> | undefined;
   try {
+    handle = openDatabase(path);
     await migrateToLatest(handle.db);
+  } catch (error) {
+    await handle?.close();
+    throw asStartupError(error, { dbPath: path });
+  }
+  try {
     return await fn(handle.db);
   } finally {
     await handle.close();
@@ -144,9 +276,21 @@ async function withDb(config: ServerConfig, fn: (db: Kysely<DB>) => Promise<numb
 async function createTokenCommand(db: Kysely<DB>, input: TokenInput, io: CliIo): Promise<number> {
   const idUtenteTecnico = await ensureTechnicalUser(db, input.nome);
   const { id, token } = await createToken(db, { ...input, tipo: 'integrazione', idUtenteTecnico });
-  io.stdout(`Token ${id} creato per "${input.nome}" (ambiti: ${input.ambiti.join(', ')}).`);
-  io.stdout('Copialo ora: non sarà più mostrato.');
-  io.stdout(token);
+  const text = [
+    `Token ${id} creato per "${input.nome}" (ambiti: ${input.ambiti.join(', ')}).`,
+    'Copialo ora: non sarà più mostrato.',
+    token,
+  ].join('\n');
+  try {
+    // One single write, confirmed: a token nobody saw must not stay active.
+    await (io.stdoutConfirmed ?? (async (line: string) => io.stdout(line)))(text);
+  } catch {
+    await revokeToken(db, id);
+    io.stderr(
+      `Impossibile mostrare il token (output chiuso): il token ${id} è stato revocato. Riprova con l’output su un terminale o su un file.`,
+    );
+    return EXIT_FAILURE;
+  }
   return EXIT_OK;
 }
 
@@ -190,8 +334,27 @@ async function verifyBalances(db: Kysely<DB>, io: CliIo): Promise<number> {
 }
 
 async function serve(config: ServerConfig, io: CliIo): Promise<number> {
+  assertWebhookSecret(config); // before anything listens or is created
+  const dbPath = resolve(config.dbPath);
   let worker: OutboxWorker | undefined;
-  const server = await startServer(config, { onCommitted: () => worker?.wake() });
+  let shutdown: ((reason: string, code?: number) => void) | undefined;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try {
+    server = await startServer(
+      { ...config, dbPath },
+      {
+        onCommitted: () => worker?.wake(),
+        // Pino JSON lines go to stderr: stdout is for the human messages below, never mixed.
+        logStream: process.stderr,
+        onDatabaseLost: (message) => {
+          io.stderr(message);
+          shutdown?.('database perso', EXIT_FAILURE);
+        },
+      },
+    );
+  } catch (error) {
+    throw asStartupError(error, { dbPath, host: config.host, port: config.port });
+  }
   try {
     worker = new OutboxWorker(server.db, config, undefined, undefined, {
       onError: (error) => io.stderr(`Invio avvisi CRM fallito: ${errorMessage(error)}`),
@@ -212,21 +375,33 @@ async function serve(config: ServerConfig, io: CliIo): Promise<number> {
     (error) => io.stderr(`Verifica saldi notturna fallita: ${errorMessage(error)}`),
   );
   io.stdout(`NB WMS in ascolto su ${server.address}`);
+  io.stdout(`Database: ${dbPath}`);
   if (config.crm.webhookUrl === undefined) {
     io.stdout('Webhook CRM non configurato: gli avvisi restano in coda.');
   }
-  const stop = () => {
-    reconcile.stop();
-    outbox
-      .stop()
-      .then(() => server.close())
-      .then(
-        () => process.exit(EXIT_OK),
-        () => process.exit(EXIT_FAILURE),
-      );
-  };
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
+  if (!LOCAL_HOSTS.has(config.host)) {
+    io.stderr(
+      `Attenzione: il server ascolta su ${config.host}, raggiungibile da altri computer, e usa solo HTTP (non cifrato).`,
+    );
+  }
+  shutdown = createShutdown({
+    stopWork: async () => {
+      reconcile.stop();
+      await outbox.stop();
+      // Keep-alive connections that go idle after the close began would hold it up.
+      const sweep = setInterval(() => server.app.server.closeIdleConnections(), IDLE_SWEEP_MS);
+      try {
+        await server.close();
+      } finally {
+        clearInterval(sweep);
+      }
+    },
+    forceConnections: () => server.app.server.closeAllConnections(),
+    exit: (code) => process.exit(code),
+    log: (line) => io.stderr(line),
+  });
+  const onSignal = (signal: string) => () => shutdown?.(signal);
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, onSignal(signal));
   return EXIT_OK;
 }
 
@@ -240,7 +415,11 @@ function reportError(error: unknown, io: CliIo): number {
     io.stderr(USAGE);
     return EXIT_USAGE;
   }
-  if (error instanceof ConfigError || error instanceof DomainError) {
+  if (
+    error instanceof ConfigError ||
+    error instanceof DomainError ||
+    error instanceof StartupError
+  ) {
     io.stderr(error.message);
     return EXIT_FAILURE;
   }
