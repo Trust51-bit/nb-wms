@@ -1,4 +1,5 @@
 import { z } from '../zod.js';
+import { boundedText, codeText, MAX_NOTE_LENGTH, positiveId, quantity } from './primitives.js';
 
 // Input schemas of the stock and reservation commands (M1). Field names are snake_case,
 // as in the REST API; the same schemas generate the OpenAPI document.
@@ -9,13 +10,12 @@ export type StockState = (typeof STOCK_STATES)[number];
 /** Minimum length of the free-text reasons (block note, adjustment and reversal motivo). */
 export const MIN_REASON_LENGTH = 3;
 
-const id = z.number().int().positive();
-const quantity = z.number().positive().finite();
+const id = positiveId;
 const stockState = z.enum(STOCK_STATES);
-const reason = z.string().trim().min(MIN_REASON_LENGTH);
-const code = z.string().trim().min(1);
+const reason = boundedText(MAX_NOTE_LENGTH).min(MIN_REASON_LENGTH);
+const code = codeText();
 
-export const moveStockSchema = z.object({
+export const moveStockSchema = z.strictObject({
   id_articolo: id,
   id_unita_prodotto: id.optional(),
   quantita: quantity,
@@ -25,7 +25,7 @@ export const moveStockSchema = z.object({
 });
 export type MoveStockInput = z.infer<typeof moveStockSchema>;
 
-export const blockStockSchema = z.object({
+export const blockStockSchema = z.strictObject({
   id_articolo: id,
   id_unita_prodotto: id.optional(),
   quantita: quantity,
@@ -36,7 +36,7 @@ export const blockStockSchema = z.object({
 });
 export type BlockStockInput = z.infer<typeof blockStockSchema>;
 
-export const releaseStockSchema = z.object({
+export const releaseStockSchema = z.strictObject({
   id_articolo: id,
   id_unita_prodotto: id.optional(),
   quantita: quantity,
@@ -50,7 +50,7 @@ const entersBlocked = (v: { tipo: string; stato: StockState }) =>
   v.tipo === 'ADJUSTMENT_IN' && v.stato === 'bloccato';
 
 export const adjustAuthorizedSchema = z
-  .object({
+  .strictObject({
     tipo: z.enum(['ADJUSTMENT_IN', 'ADJUSTMENT_OUT']),
     id_articolo: id,
     id_unita_prodotto: id.optional(),
@@ -70,7 +70,7 @@ export const adjustAuthorizedSchema = z
   });
 export type AdjustAuthorizedInput = z.infer<typeof adjustAuthorizedSchema>;
 
-export const reverseMovementSchema = z.object({
+export const reverseMovementSchema = z.strictObject({
   id_movimento: id,
   motivo: reason,
   /** Required when the reversal brings stock back to `bloccato` (e.g. undoing a release). */
@@ -78,19 +78,24 @@ export const reverseMovementSchema = z.object({
 });
 export type ReverseMovementInput = z.infer<typeof reverseMovementSchema>;
 
-export const reserveSchema = z.object({
-  id_articolo: id,
-  id_sede: id,
-  quantita: quantity,
-  id_unita_prodotto: id.optional(),
-  id_ordine_cliente: id.optional(),
-  rif_tipo: code.optional(),
-  rif_id: id.optional(),
-});
+export const reserveSchema = z
+  .strictObject({
+    id_articolo: id,
+    id_sede: id,
+    quantita: quantity,
+    id_unita_prodotto: id.optional(),
+    id_ordine_cliente: id.optional(),
+    rif_tipo: code.optional(),
+    rif_id: id.optional(),
+  })
+  .refine((v) => (v.rif_tipo === undefined) === (v.rif_id === undefined), {
+    path: ['rif_id'],
+    message: 'rif_tipo e rif_id vanno indicati insieme',
+  });
 export type ReserveInput = z.infer<typeof reserveSchema>;
 
-export const releaseReservationSchema = z.object({
+export const releaseReservationSchema = z.strictObject({
   id_riserva: id,
-  motivo: z.string().trim().min(1).optional(),
+  motivo: boundedText(MAX_NOTE_LENGTH).optional(),
 });
 export type ReleaseReservationInput = z.infer<typeof releaseReservationSchema>;

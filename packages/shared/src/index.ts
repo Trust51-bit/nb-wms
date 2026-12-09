@@ -40,6 +40,21 @@ export {
   upsertMasterDataSchema,
 } from './schemas/master-data.js';
 export {
+  boundedText,
+  codeText,
+  email,
+  isIsoDateOrDateTime,
+  isoDate,
+  MAX_CODE_LENGTH,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_NAME_LENGTH,
+  MAX_NOTE_LENGTH,
+  MAX_QUANTITY,
+  nonNegativeMeasure,
+  positiveId,
+  quantity,
+} from './schemas/primitives.js';
+export {
   type AdjustAuthorizedInput,
   adjustAuthorizedSchema,
   type BlockStockInput,
