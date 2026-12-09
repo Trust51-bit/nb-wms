@@ -158,7 +158,11 @@ export async function systemUserId(db: Kysely<DB>): Promise<number> {
   return row.id_utente;
 }
 
-/** Throws NON_AUTORIZZATO unless the actor holds the scope (non-token actors pass). */
+/**
+ * Throws NON_AUTORIZZATO unless the actor holds the scope. Non-integration actors pass
+ * because M1 has no human HTTP sessions (only tokens reach the API); this must change with
+ * the M2 login, where users are checked by role.
+ */
 export function requireScope(actor: Actor, scope: Scope): void {
   if (actor.kind !== 'integrazione' || actor.scopes?.includes(scope)) return;
   throw new DomainError('NON_AUTORIZZATO', 'Il token non ha i permessi per questa operazione.', {

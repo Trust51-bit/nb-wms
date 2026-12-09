@@ -271,7 +271,7 @@ describe('master data', () => {
       { tipo: 'locale', nome: 'Magazzino Sud' },
       crm,
     );
-    expect(again.json()).toEqual({ ok: true, dati: { creato: true } });
+    expect(again.json()).toEqual({ ok: true, dati: { creato: false } });
     const updated = await put(
       '/api/v1/anagrafiche/sedi/500',
       { nome: 'Magazzino Sud 2', tipo: 'locale' },
@@ -286,6 +286,30 @@ describe('master data', () => {
     expect(site.nome).toBe('Magazzino Sud 2');
     const stock = await get('/api/v1/disponibilita?id_sede=500', crm);
     expect(stock.statusCode).toBe(200);
+  });
+
+  it('A → B → A without Idempotency-Key leaves the record at A', async () => {
+    const crm = (await tokenWith(ctx.db, ['wms:anagrafiche'])).token;
+    const url = '/api/v1/anagrafiche/sedi/600';
+    for (const nome of ['Sede A', 'Sede B', 'Sede A']) {
+      const res = await put(url, { nome, tipo: 'locale' }, crm);
+      expect(res.statusCode).toBe(200);
+    }
+    const site = await ctx.db
+      .selectFrom('SEDE')
+      .select('nome')
+      .where('id_sede', '=', 600)
+      .executeTakeFirstOrThrow();
+    expect(site.nome).toBe('Sede A');
+  });
+
+  it('an explicit Idempotency-Key is honoured: a resend replays', async () => {
+    const crm = (await tokenWith(ctx.db, ['wms:anagrafiche'])).token;
+    const url = '/api/v1/anagrafiche/sedi/700';
+    const body = { nome: 'Sede K', tipo: 'locale' };
+    const created = { ok: true, dati: { creato: true } };
+    expect((await put(url, body, crm, 'crm-k-1')).json()).toEqual(created);
+    expect((await put(url, body, crm, 'crm-k-1')).json()).toEqual(created);
   });
 
   it('a missing reference → 409 RIFERIMENTO_MANCANTE', async () => {

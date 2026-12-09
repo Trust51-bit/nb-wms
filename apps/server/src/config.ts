@@ -34,7 +34,8 @@ export class ConfigError extends Error {
 const configSchema = z.strictObject({
   host: z.string().trim().min(1).default(DEFAULT_HOST),
   port: z.coerce.number().int().min(1).max(MAX_PORT).default(DEFAULT_PORT),
-  allowedOrigins: z.array(z.url()).default([]),
+  // Browsers send only scheme://host[:port]: a trailing slash or path would never match.
+  allowedOrigins: z.array(z.url().transform((url) => new URL(url).origin)).default([]),
   crm: z
     .strictObject({
       webhookUrl: z.url().optional(),

@@ -58,6 +58,13 @@ describe('loadConfig', () => {
     });
   });
 
+  it('normalizes allowedOrigins to their origin (no trailing slash or path)', () => {
+    const config = loadConfig(undefined, {
+      NBWMS_ALLOWED_ORIGINS: 'http://localhost:5173/, https://wms.example.it/app',
+    });
+    expect(config.allowedOrigins).toEqual(['http://localhost:5173', 'https://wms.example.it']);
+  });
+
   it('invalid values → ConfigError in Italian without printing secrets', () => {
     const attempt = () =>
       loadConfig(undefined, {

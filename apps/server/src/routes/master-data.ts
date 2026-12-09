@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { executeCommand, UpsertMasterData } from '@nbwms/domain';
 import { MASTER_DATA_TYPES, type MasterDataType, z } from '@nbwms/shared';
 import type { FastifyInstance } from 'fastify';
@@ -7,8 +7,9 @@ import { notFound, parseOrThrow } from '../errors.js';
 import { apiContext, idempotencyKeyOf } from './commands.js';
 
 // CRM master data (design §Precisazioni 5): PUT /api/v1/anagrafiche/{tipo}/{id}, body = dati.
-// Without an Idempotency-Key the key is derived from type, id and the canonical body, so the
-// CRM can resend the same record safely.
+// PUT by id is naturally idempotent, so without an Idempotency-Key header every call gets a
+// fresh key and always applies (a body-derived key would replay A in an A→B→A sequence and
+// silently leave the record at B). A key sent by the CRM is used as is.
 
 const idParam = z.coerce.number().int().positive();
 
@@ -24,7 +25,7 @@ export function registerMasterDataRoutes(app: FastifyInstance, deps: RouteDeps):
       if (!isMasterDataType(tipo)) throw notFound(`Tipo di anagrafica sconosciuto: ${tipo}.`);
       const id = parseOrThrow(idParam, request.params.id);
       const body: unknown = request.body;
-      const key = idempotencyKeyOf(request) ?? derivedKey(tipo, id, body);
+      const key = idempotencyKeyOf(request) ?? freshKey(tipo, id);
       const ctx = apiContext(deps, actor, key, request.ip);
       const dati = await executeCommand(ctx, UpsertMasterData, { tipo, id, dati: body });
       return { ok: true, dati };
@@ -32,19 +33,7 @@ export function registerMasterDataRoutes(app: FastifyInstance, deps: RouteDeps):
   );
 }
 
-/** `crm:{tipo}:{id}:{sha256 of the canonical JSON body}`. */
-export function derivedKey(tipo: MasterDataType, id: number, body: unknown): string {
-  const digest = createHash('sha256')
-    .update(JSON.stringify(canonical(body)) ?? 'null')
-    .digest('hex');
-  return `crm:${tipo}:${id}:${digest}`;
-}
-
-/** Same value with object keys sorted, so key order does not change the digest. */
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (typeof value !== 'object' || value === null) return value;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return Object.fromEntries(keys.map((key) => [key, canonical(record[key])]));
+/** `crm:{tipo}:{id}:{uuid}`: unique per call, readable in COMANDO_ESEGUITO. */
+export function freshKey(tipo: MasterDataType, id: number): string {
+  return `crm:${tipo}:${id}:${randomUUID()}`;
 }

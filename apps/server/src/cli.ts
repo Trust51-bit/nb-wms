@@ -115,6 +115,9 @@ function endOfDay(date: string): string {
   ) {
     throw new UsageError('--scade deve essere una data valida nel formato AAAA-MM-GG.');
   }
+  if (instant.getTime() <= Date.now()) {
+    throw new UsageError('--scade deve essere una data nel futuro.');
+  }
   return instant.toISOString();
 }
 

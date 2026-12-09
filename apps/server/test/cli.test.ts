@@ -84,6 +84,21 @@ describe('nbwms token', () => {
     expect(rows[1]?.scade_il).toMatch(/^2999-01-31T23:59:59/);
   });
 
+  it('token crea --scade rejects a date that is not in the future', async () => {
+    const res = await run([
+      'token',
+      'crea',
+      '--nome',
+      'crm',
+      '--ambiti',
+      'wms:read',
+      '--scade',
+      '2020-01-01',
+    ]);
+    expect(res.code).toBe(2);
+    expect(res.err).toMatch(/futuro/);
+  });
+
   it('token elenco lists tokens without the token or its hash', async () => {
     const created = await run(['token', 'crea', '--nome', 'crm', '--ambiti', 'wms:read']);
     const token = created.out.match(/nbw_[A-Za-z0-9_-]{43}/)?.[0] ?? 'missing';
