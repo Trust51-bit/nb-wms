@@ -152,14 +152,22 @@ export function validateTransition(input: MovementInput): void {
   checkBlockReason(m);
 }
 
-function checkBlockReason(m: ResolvedMovement): void {
-  if (m.tipo === 'STOCK_BLOCK' && m.motivoBlocco === undefined) {
-    throw notAllowed(m, 'manca il motivo del blocco');
-  }
-  checkBlockReasonTarget(m);
+/**
+ * Stock that becomes `bloccato` always carries a reason; a movement that keeps it
+ * blocked (e.g. a transfer between blocked locations) inherits the existing one.
+ */
+export function needsBlockReason(input: MovementInput): boolean {
+  return entersBlocked(resolveMovement(input));
 }
 
-function checkBlockReasonTarget(m: ResolvedMovement): void {
+function entersBlocked(m: ResolvedMovement): boolean {
+  return m.statoA === 'bloccato' && m.statoDa !== 'bloccato';
+}
+
+function checkBlockReason(m: ResolvedMovement): void {
+  if (entersBlocked(m) && m.motivoBlocco === undefined) {
+    throw notAllowed(m, 'manca il motivo del blocco');
+  }
   if (m.motivoBlocco !== undefined && m.statoA !== 'bloccato') {
     throw notAllowed(m, 'il motivo del blocco vale solo per merce bloccata');
   }
@@ -214,7 +222,7 @@ export function validateReversal(input: MovementInput, original: MovementInput):
     REVERSAL_KEYS.some((key) => m[key] !== expected[key]) ||
     roundQty(m.quantita) !== expected.quantita;
   if (differs) throw notAllowed(m, 'lo storno deve essere esattamente opposto al movimento');
-  checkBlockReasonTarget(m);
+  checkBlockReason(m);
 }
 
 /** Balance deltas of a validated movement: minus at the source, plus at the destination. */

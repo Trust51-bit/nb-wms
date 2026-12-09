@@ -9,6 +9,7 @@ import {
 } from '@nbwms/shared';
 import type { Transaction } from 'kysely';
 import { defineCommand } from '../engine.js';
+import { isSerialArticle } from '../ledger/write.js';
 
 // Reservations (R-22, design §Precisazioni 3 and 8). They write no stock movement, but the
 // (article, site) pair is returned as touched so the CRM receives the new riservata/libera.
@@ -26,6 +27,7 @@ export const Reserve = defineCommand({
   schema: reserveSchema,
   run: async (trx, input, ctx) => {
     if (input.id_ordine_cliente !== undefined) await checkOrder(trx, input.id_ordine_cliente);
+    if (await isSerialArticle(trx, input.id_articolo)) checkWholeUnits(input.quantita);
     if (input.id_unita_prodotto !== undefined) {
       await checkUnitReservable(trx, input, input.id_unita_prodotto);
     }
@@ -96,6 +98,16 @@ export const ReleaseReservation = defineCommand({
     };
   },
 });
+
+/** Serial articles are reserved in whole units. */
+function checkWholeUnits(quantita: number): void {
+  if (Number.isInteger(quantita)) return;
+  throw new DomainError(
+    'ERRORE_VALIDAZIONE',
+    'Per un articolo a seriale la quantità deve essere un numero intero.',
+    { fields: { quantita: 'Deve essere un numero intero per un articolo a seriale' } },
+  );
+}
 
 async function checkOrder(trx: Transaction<DB>, idOrdine: number): Promise<void> {
   const order = await trx

@@ -25,6 +25,7 @@ export {
   type Causale,
   inverseOf,
   type MovementInput,
+  needsBlockReason,
   nextQuantity,
   STATI,
   type Stato,

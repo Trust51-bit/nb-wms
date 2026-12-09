@@ -82,6 +82,7 @@ export const AdjustAuthorized = defineCommand({
         ...common,
         idUbicazioneA: input.id_ubicazione,
         statoA: input.stato,
+        ...(input.motivo_blocco === undefined ? {} : { motivoBlocco: input.motivo_blocco }),
       });
     }
     return writeMovement(

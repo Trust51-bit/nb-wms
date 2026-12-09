@@ -100,7 +100,8 @@ function distinctPairs(pairs: readonly StockPair[]): StockPair[] {
   });
 }
 
-async function isSerialArticle(trx: Transaction<DB>, idArticolo: number): Promise<boolean> {
+/** Whether the article is managed by serial unit; NON_TROVATO for an unknown article. */
+export async function isSerialArticle(trx: Transaction<DB>, idArticolo: number): Promise<boolean> {
   const row = await trx
     .selectFrom('ARTICOLO')
     .leftJoin('ARTICOLO_WMS', 'ARTICOLO_WMS.id_articolo', 'ARTICOLO.id_articolo')

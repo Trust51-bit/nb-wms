@@ -195,6 +195,21 @@ describe('stock commands', () => {
       expect(error.code).toBe('NON_AUTORIZZATO');
     });
 
+    it('adjusting into bloccato requires a block reason', async () => {
+      const blockedIn = { ...adjustInput('ADJUSTMENT_IN', 4), stato: 'bloccato' };
+
+      const error = await failure(run(fx, admin, AdjustAuthorized, blockedIn));
+      const added = await run(fx, admin, AdjustAuthorized, {
+        ...blockedIn,
+        motivo_blocco: 'QUARANTENA',
+      });
+
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+      expect(error.fields).toHaveProperty('motivo_blocco');
+      expect(await bulkAt(fx.locations.shelfA, 'bloccato')).toBe(4);
+      expect((await movement(fx, added.id_movimento)).motivo_blocco).toBe('QUARANTENA');
+    });
+
     it('requires a motivo', async () => {
       const error = await failure(
         run(fx, admin, AdjustAuthorized, { ...adjustInput('ADJUSTMENT_IN', 4), motivo: 'x' }),
@@ -250,6 +265,97 @@ describe('stock commands', () => {
         stato_da: 'bloccato',
         stato_a: 'disponibile',
         motivo_blocco: null,
+      });
+    });
+
+    const releaseBlocked = async (extra: Record<string, unknown> = {}) => {
+      await seedStock(fx, {
+        idArticolo: fx.articles.bulk,
+        idUbicazione: fx.locations.shelfA,
+        stato: 'bloccato',
+        quantita: 2,
+      });
+      return run(fx, fx.actor, ReleaseStock, {
+        id_articolo: fx.articles.bulk,
+        quantita: 2,
+        id_ubicazione: fx.locations.shelfA,
+        stato_da: 'bloccato',
+        ...extra,
+      });
+    };
+
+    it('reversing a release restores bloccato with the given block reason', async () => {
+      const released = await releaseBlocked();
+
+      const result = await run(fx, admin, ReverseMovement, {
+        id_movimento: released.id_movimento,
+        motivo: 'Rilascio per errore',
+        motivo_blocco: 'DANNEGGIATO',
+      });
+
+      expect(await bulkAt(fx.locations.shelfA, 'bloccato')).toBe(2);
+      expect(await movement(fx, result.id_movimento)).toMatchObject({
+        stato_a: 'bloccato',
+        motivo_blocco: 'DANNEGGIATO',
+      });
+    });
+
+    it('reversing a release without a block reason → ERRORE_VALIDAZIONE', async () => {
+      const released = await releaseBlocked();
+
+      const error = await failure(reverse(released.id_movimento));
+
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+      expect(error.fields).toHaveProperty('motivo_blocco');
+      expect(await bulkAt(fx.locations.shelfA, 'disponibile')).toBe(2);
+    });
+
+    it('a block reason is refused when the stock does not go back to bloccato', async () => {
+      await seedBulk(5);
+      const moved = await run(fx, fx.actor, MoveStock, moveInput(3));
+
+      const error = await failure(
+        run(fx, admin, ReverseMovement, {
+          id_movimento: moved.id_movimento,
+          motivo: 'Errore',
+          motivo_blocco: 'DANNEGGIATO',
+        }),
+      );
+
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+      expect(error.fields).toHaveProperty('motivo_blocco');
+    });
+
+    it('reversing the release of a serial unit gives the unit back its block reason', async () => {
+      const unit = await createUnit(fx.db, fx.articles.serial);
+      await seedStock(fx, {
+        idArticolo: fx.articles.serial,
+        idUbicazione: fx.locations.shelfA,
+        stato: 'bloccato',
+        quantita: 1,
+        idUnitaProdotto: unit,
+      });
+      const released = await run(fx, fx.actor, ReleaseStock, {
+        id_articolo: fx.articles.serial,
+        id_unita_prodotto: unit,
+        quantita: 1,
+        id_ubicazione: fx.locations.shelfA,
+        stato_da: 'bloccato',
+      });
+      expect(await unitRow(unit)).toMatchObject({
+        stato_stock: 'disponibile',
+        motivo_blocco: null,
+      });
+
+      await run(fx, admin, ReverseMovement, {
+        id_movimento: released.id_movimento,
+        motivo: 'Rilascio per errore',
+        motivo_blocco: 'NON_FUNZIONANTE',
+      });
+
+      expect(await unitRow(unit)).toMatchObject({
+        stato_stock: 'bloccato',
+        motivo_blocco: 'NON_FUNZIONANTE',
       });
     });
 
@@ -357,7 +463,7 @@ describe('stock commands', () => {
       expect(opened[0]?.descrizione).toContain('VITI-M4');
       expect(opened[0]?.descrizione).toContain('Centrale');
       expect(opened[0]?.descrizione).toContain('scoperta 2');
-      expect(opened[0]?.descrizione).toContain(String(idOrdine));
+      expect(opened[0]?.descrizione).toContain(`ORD-0001 (id ${idOrdine})`);
       const riserve = await fx.db.selectFrom('RISERVA').select(['stato', 'quantita']).execute();
       expect(riserve).toEqual([{ stato: 'attiva', quantita: 4 }]);
     });

@@ -45,20 +45,36 @@ export const releaseStockSchema = z.object({
 });
 export type ReleaseStockInput = z.infer<typeof releaseStockSchema>;
 
-export const adjustAuthorizedSchema = z.object({
-  tipo: z.enum(['ADJUSTMENT_IN', 'ADJUSTMENT_OUT']),
-  id_articolo: id,
-  id_unita_prodotto: id.optional(),
-  quantita: quantity,
-  id_ubicazione: id,
-  stato: stockState,
-  motivo: reason,
-});
+/** An adjustment needs a block reason exactly when it brings stock in as `bloccato`. */
+const entersBlocked = (v: { tipo: string; stato: StockState }) =>
+  v.tipo === 'ADJUSTMENT_IN' && v.stato === 'bloccato';
+
+export const adjustAuthorizedSchema = z
+  .object({
+    tipo: z.enum(['ADJUSTMENT_IN', 'ADJUSTMENT_OUT']),
+    id_articolo: id,
+    id_unita_prodotto: id.optional(),
+    quantita: quantity,
+    id_ubicazione: id,
+    stato: stockState,
+    motivo: reason,
+    motivo_blocco: code.optional(),
+  })
+  .refine((v) => !entersBlocked(v) || v.motivo_blocco !== undefined, {
+    path: ['motivo_blocco'],
+    message: 'Motivo di blocco obbligatorio per una rettifica in entrata come bloccato',
+  })
+  .refine((v) => entersBlocked(v) || v.motivo_blocco === undefined, {
+    path: ['motivo_blocco'],
+    message: 'Il motivo di blocco vale solo per una rettifica in entrata come bloccato',
+  });
 export type AdjustAuthorizedInput = z.infer<typeof adjustAuthorizedSchema>;
 
 export const reverseMovementSchema = z.object({
   id_movimento: id,
   motivo: reason,
+  /** Required when the reversal brings stock back to `bloccato` (e.g. undoing a release). */
+  motivo_blocco: code.optional(),
 });
 export type ReverseMovementInput = z.infer<typeof reverseMovementSchema>;
 

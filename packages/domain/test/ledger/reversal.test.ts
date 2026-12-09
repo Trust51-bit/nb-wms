@@ -1,6 +1,11 @@
 import { DomainError } from '@nbwms/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyMovements, inverseOf, type MovementInput } from '../../src/index.js';
+import {
+  applyMovements,
+  inverseOf,
+  type MovementInput,
+  validateReversal,
+} from '../../src/index.js';
 import { balanceOf, createFixture, type Fixture, seedStock } from '../fixtures.js';
 
 describe('inverseOf', () => {
@@ -38,6 +43,35 @@ describe('inverseOf', () => {
       statoDa: 'disponibile',
       statoA: 'bloccato',
     });
+  });
+});
+
+describe('validateReversal', () => {
+  const release: MovementInput = {
+    tipo: 'STOCK_RELEASE',
+    idArticolo: 1,
+    quantita: 2,
+    idUbicazioneDa: 5,
+    statoDa: 'bloccato',
+    statoA: 'disponibile',
+  };
+
+  function codeOf(fn: () => unknown): string {
+    try {
+      fn();
+      return 'OK';
+    } catch (error) {
+      return error instanceof DomainError ? error.code : 'NOT_A_DOMAIN_ERROR';
+    }
+  }
+
+  it('stock going back to bloccato needs a block reason', () => {
+    const inverse = { ...inverseOf(release), idMovimentoStornato: 1 };
+
+    expect(codeOf(() => validateReversal(inverse, release))).toBe('TRANSIZIONE_NON_AMMESSA');
+    expect(
+      codeOf(() => validateReversal({ ...inverse, motivoBlocco: 'QUARANTENA' }, release)),
+    ).toBe('OK');
   });
 });
 

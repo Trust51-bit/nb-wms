@@ -22,6 +22,16 @@ function codeOf(fn: () => unknown): string {
 const base = { idArticolo: 1, quantita: 2 };
 
 const allowed: Array<[string, MovementInput]> = [
+  [
+    'ADJUSTMENT_IN to bloccato with a reason',
+    {
+      ...base,
+      tipo: 'ADJUSTMENT_IN',
+      idUbicazioneA: A,
+      statoA: 'bloccato',
+      motivoBlocco: 'QUARANTENA',
+    },
+  ],
   ['INBOUND to controllo', { ...base, tipo: 'INBOUND', idUbicazioneA: A, statoA: 'controllo' }],
   [
     'OUTBOUND from disponibile',
@@ -92,6 +102,10 @@ const allowed: Array<[string, MovementInput]> = [
 ];
 
 const forbidden: Array<[string, MovementInput]> = [
+  [
+    'ADJUSTMENT_IN to bloccato without reason',
+    { ...base, tipo: 'ADJUSTMENT_IN', idUbicazioneA: A, statoA: 'bloccato' },
+  ],
   [
     'INBOUND not to controllo',
     { ...base, tipo: 'INBOUND', idUbicazioneA: A, statoA: 'disponibile' },

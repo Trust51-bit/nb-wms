@@ -171,6 +171,28 @@ describe('reservation commands', () => {
       expect(error.fields).toHaveProperty('quantita');
     });
 
+    it('a serial article is reserved in whole units', async () => {
+      await seedSerialUnit(fx.locations.shelfA);
+      await seedSerialUnit(fx.locations.shelfA);
+
+      const error = await failure(
+        run(fx, fx.actor, Reserve, {
+          id_articolo: fx.articles.serial,
+          id_sede: fx.siteId,
+          quantita: 1.5,
+        }),
+      );
+      const whole = await run(fx, fx.actor, Reserve, {
+        id_articolo: fx.articles.serial,
+        id_sede: fx.siteId,
+        quantita: 2,
+      });
+
+      expect(error.code).toBe('ERRORE_VALIDAZIONE');
+      expect(error.fields).toHaveProperty('quantita');
+      expect(whole.stato).toBe('attiva');
+    });
+
     it('an unknown order → RIFERIMENTO_MANCANTE', async () => {
       await seedBulk(5, fx.locations.shelfA);
 
