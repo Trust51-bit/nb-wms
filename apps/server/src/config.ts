@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readSync } from 'node:fs';
 import { z } from '@nbwms/shared';
 
 // Server configuration: optional JSON file, overridden by NBWMS_* environment variables.
@@ -23,6 +23,12 @@ export const DEFAULT_DB_PATH = './data/nbwms.sqlite';
 const MAX_PORT = 65_535;
 const MAX_TIMEOUT_MS = 300_000;
 const HH_MM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DIGITS = /^\d{1,9}$/;
+const MAX_CONFIG_FILE_BYTES = 64 * 1024;
+const UTF8_BOM = '\uFEFF';
+const HTTP_PROTOCOL = /^https?$/;
+const PORT_MESSAGE = `Deve essere un numero intero tra 1 e ${MAX_PORT}`;
+const MILLISECONDS_MESSAGE = 'Deve essere un numero intero di millisecondi';
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -31,23 +37,47 @@ export class ConfigError extends Error {
   }
 }
 
+const httpUrl = () =>
+  z.url({ protocol: HTTP_PROTOCOL, message: 'Indirizzo http o https richiesto' });
+
+const dbPath = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((path) => path.toLowerCase() !== ':memory:', {
+    message: 'Un database in memoria perderebbe tutti i dati allo spegnimento: indica un file',
+  })
+  .refine((path) => !/^file:/i.test(path), {
+    message: 'Indica un percorso di file, non un indirizzo file:',
+  });
+
 const configSchema = z.strictObject({
   host: z.string().trim().min(1).default(DEFAULT_HOST),
-  port: z.coerce.number().int().min(1).max(MAX_PORT).default(DEFAULT_PORT),
+  port: z
+    .number({ error: PORT_MESSAGE })
+    .int(PORT_MESSAGE)
+    .min(1, PORT_MESSAGE)
+    .max(MAX_PORT, PORT_MESSAGE)
+    .default(DEFAULT_PORT),
   // Browsers send only scheme://host[:port]: a trailing slash or path would never match.
-  allowedOrigins: z.array(z.url().transform((url) => new URL(url).origin)).default([]),
+  allowedOrigins: z.array(httpUrl().transform((url) => new URL(url).origin)).default([]),
   crm: z
     .strictObject({
-      webhookUrl: z.url().optional(),
+      webhookUrl: httpUrl().optional(),
       webhookSecret: z.string().min(1).optional(),
-      timeoutMs: z.coerce.number().int().min(1).max(MAX_TIMEOUT_MS).default(DEFAULT_CRM_TIMEOUT_MS),
+      timeoutMs: z
+        .number({ error: MILLISECONDS_MESSAGE })
+        .int(MILLISECONDS_MESSAGE)
+        .min(1)
+        .max(MAX_TIMEOUT_MS)
+        .default(DEFAULT_CRM_TIMEOUT_MS),
     })
     .default({ timeoutMs: DEFAULT_CRM_TIMEOUT_MS }),
   reconcileAt: z.string().regex(HH_MM, 'Orario nel formato HH:MM').default(DEFAULT_RECONCILE_AT),
-  dbPath: z.string().trim().min(1).default(DEFAULT_DB_PATH),
+  dbPath: dbPath.default(DEFAULT_DB_PATH),
 });
 
-type RawConfig = Record<string, unknown> & { crm?: Record<string, unknown> };
+type RawConfig = Record<string, unknown>;
 type Env = Readonly<Record<string, string | undefined>>;
 
 /** Loads and validates the configuration; throws ConfigError with an Italian message. */
@@ -73,14 +103,9 @@ export function loadConfig(path?: string, env: Env = process.env): ServerConfig 
 }
 
 function readConfigFile(path: string): RawConfig {
-  let text: string;
+  const text = readLimitedText(path);
   try {
-    text = readFileSync(path, 'utf8');
-  } catch {
-    throw new ConfigError(`Impossibile leggere il file di configurazione ${path}.`);
-  }
-  try {
-    const value: unknown = JSON.parse(text);
+    const value: unknown = JSON.parse(text.startsWith(UTF8_BOM) ? text.slice(1) : text);
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       throw new ConfigError(`Il file di configurazione ${path} deve contenere un oggetto JSON.`);
     }
@@ -91,11 +116,32 @@ function readConfigFile(path: string): RawConfig {
   }
 }
 
+/** Reads at most the size limit (+1 byte to detect excess): /dev/zero must not eat the memory. */
+function readLimitedText(path: string): string {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    const buffer = Buffer.alloc(MAX_CONFIG_FILE_BYTES + 1);
+    const length = readSync(fd, buffer, 0, buffer.length, null);
+    if (length > MAX_CONFIG_FILE_BYTES) {
+      throw new ConfigError(
+        `Il file di configurazione ${path} è troppo grande (massimo ${MAX_CONFIG_FILE_BYTES / 1024} KB).`,
+      );
+    }
+    return buffer.toString('utf8', 0, length);
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
+    throw new ConfigError(`Impossibile leggere il file di configurazione ${path}.`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** Environment values win over the file; unset variables leave the file value in place. */
 function applyEnv(base: RawConfig, env: Env): RawConfig {
   const top = definedOnly({
     host: env.NBWMS_HOST,
-    port: env.NBWMS_PORT,
+    port: integerOf(env.NBWMS_PORT),
     allowedOrigins: originsOf(env.NBWMS_ALLOWED_ORIGINS),
     reconcileAt: env.NBWMS_RECONCILE_AT,
     dbPath: env.NBWMS_DB,
@@ -103,11 +149,23 @@ function applyEnv(base: RawConfig, env: Env): RawConfig {
   const crm = definedOnly({
     webhookUrl: env.NBWMS_CRM_WEBHOOK_URL,
     webhookSecret: env.NBWMS_CRM_WEBHOOK_SECRET,
-    timeoutMs: env.NBWMS_CRM_TIMEOUT_MS,
+    timeoutMs: integerOf(env.NBWMS_CRM_TIMEOUT_MS),
   });
-  const baseCrm = base.crm ?? {};
-  const hasCrm = base.crm !== undefined || Object.keys(crm).length > 0;
+  const baseCrm = base.crm;
+  // A crm that is not an object (null, array...) is left as it is: the schema reports it.
+  if (baseCrm !== undefined && !isPlainObject(baseCrm)) return { ...base, ...top };
+  const hasCrm = baseCrm !== undefined || Object.keys(crm).length > 0;
   return { ...base, ...top, ...(hasCrm ? { crm: { ...baseCrm, ...crm } } : {}) };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Plain decimal digits become a number; anything else stays a string and fails validation. */
+function integerOf(value: string | undefined): number | string | undefined {
+  if (value === undefined) return undefined;
+  return DIGITS.test(value) ? Number(value) : value;
 }
 
 function originsOf(value: string | undefined): string[] | undefined {
