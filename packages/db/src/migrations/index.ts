@@ -8,6 +8,7 @@ import * as m0006 from './0006_etichette_accessi_integrazione.js';
 import * as m0007 from './0007_viste.js';
 import * as m0008 from './0008_dati_base.js';
 import * as m0009 from './0009_comandi_outbox_sistema.js';
+import * as m0010 from './0010_registro_immutabile.js';
 
 /** All migrations, keyed by name; Kysely applies them in alphanumeric order. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -20,6 +21,7 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0007_viste': m0007,
   '0008_dati_base': m0008,
   '0009_comandi_outbox_sistema': m0009,
+  '0010_registro_immutabile': m0010,
 };
 
 /** Master data tables (0001) plus the 44 tables of model v3 (0002-0006) and the command log (0009). */

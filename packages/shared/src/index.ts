@@ -1,6 +1,6 @@
 export const PACKAGE = '@nbwms/shared';
 export type { Actor, Origin } from './actor.js';
-export { InvalidCodeError, normalizeCode } from './codes.js';
+export { InvalidCodeError, MAX_CODE_LENGTH, normalizeCode } from './codes.js';
 export type { ApiError, ApiOk, ApiResponse } from './envelope.js';
 export {
   DomainError,
