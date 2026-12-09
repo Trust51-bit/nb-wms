@@ -106,6 +106,13 @@ class NodeSqliteDriver implements Driver {
   }
 }
 
+/** SQLite supports transactional DDL: let the migrator wrap migrations in one transaction. */
+class NodeSqliteAdapter extends SqliteAdapter {
+  override get supportsTransactionalDdl(): boolean {
+    return true;
+  }
+}
+
 export class NodeSqliteDialect implements Dialect {
   readonly #config: NodeSqliteDialectConfig;
 
@@ -122,7 +129,7 @@ export class NodeSqliteDialect implements Dialect {
   }
 
   createAdapter(): DialectAdapter {
-    return new SqliteAdapter();
+    return new NodeSqliteAdapter();
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: Kysely's introspector signature takes Kysely<any>
