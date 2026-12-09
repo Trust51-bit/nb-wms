@@ -45,7 +45,10 @@ Un riferimento a un'anagrafica non ancora inviata dà `409 RIFERIMENTO_MANCANTE`
 ### Regole generali
 
 - Gli schemi sono **rigidi**: una chiave sconosciuta è rifiutata con `400 ERRORE_VALIDAZIONE` (campo `dati`, messaggio `Chiave non riconosciuta: "x"`).
-- Codici (codice articolo, EAN, codice corriere, codice ordine, partita IVA, codice fiscale) sono normalizzati in maiuscolo e senza spazi ai bordi (C-27). Descrizioni e nomi restano come inviati.
+- Codici (codice articolo, EAN, codice corriere, codice ordine, partita IVA, codice fiscale) sono normalizzati in maiuscolo, senza spazi ai bordi e in forma Unicode NFC (C-27): `é` composto e `e`+accento combinato sono lo stesso codice. Descrizioni e nomi restano come inviati (spazi ai bordi tolti, NFC).
+- Limiti di lunghezza: codici 64 caratteri, nomi 200, descrizioni e indirizzi 500, note e motivi 1000. Il carattere nullo (`\u0000`) e i surrogati spaiati sono rifiutati; nei codici anche i caratteri invisibili (larghezza zero, override della direzione del testo).
+- Date (`data_ordine`, `data_promessa`, `arrivo_promesso`): `AAAA-MM-GG` oppure data e ora ISO 8601 con fuso (`2026-05-01T10:20:30Z`), su un giorno realmente esistente. `email` con formato valido. `aliquota_iva` tra 0 e 100; pesi, misure, costi e prezzi non negativi (massimo 1.000.000.000). Quantità delle righe: > 0, al massimo 1.000.000.000, al massimo 3 decimali. Un ordine accetta al massimo 1000 righe e **gli `id` delle righe devono essere distinti nello stesso corpo** (altrimenti `400`).
+- Gli `id` nel percorso devono essere interi canonici (`^[1-9][0-9]{0,15}$`): `1e3`, `0x10`, `+5`, `007`, `1.0`, con spazi → `400`.
 - Articoli: il WMS crea sempre l'estensione magazzino. `gestione` (`seriale` | `quantita`) si ricava da `serializzato` (1 = seriale) se non è indicata; se sono incoerenti → `400` su `wms.gestione`. **La gestione non si può cambiare finché esistono giacenze o esemplari** (`400` su `wms.gestione`).
 - Righe degli ordini: sostituite in blocco (quelle non inviate sono eliminate). Se una riga rimossa o ridotta copre una riserva attiva dell'articolo su quell'ordine → `422 RIGHE_IN_USO` (`details.righe` = id righe coinvolte); anche una riga già usata da documenti di ingresso non si può togliere.
 - `Idempotency-Key` è **facoltativo** su questo endpoint. Senza header ogni PUT viene applicato (il PUT per id è già idempotente per natura: rinviare gli stessi dati non cambia nulla). Con l'header, un nuovo invio con la stessa chiave (1–200 caratteri) **rilegge la risposta della prima volta** senza riapplicare; la stessa chiave con dati diversi dà `409 CHIAVE_IDEMPOTENZA_RIUSATA`. Le chiavi sono globali, non per token: due client che usano la stessa chiave si scontrano (vedi T-08 in `docs/DECISIONS.md`).
@@ -106,13 +109,13 @@ curl -X PUT "$U/api/v1/anagrafiche/ordini-fornitori/3000" -H "$H" -H 'Content-Ty
 
 ## 3. Leggere le giacenze (`wms:read`)
 
-Risposta: `{"ok":true,"dati":[...]}`. Parametri di query sconosciuti o non validi → `400`. Le liste sono ordinate per id, così la paginazione è stabile.
+Risposta: `{"ok":true,"dati":[...]}`. Parametri di query sconosciuti o non validi → `400`; gli id e i limiti in query sono interi canonici (`1e3`, `0x10`, `007` → `400`). Le liste sono ordinate per id, così la paginazione è stabile.
 
 ```bash
-# giacenze non nulle per articolo/sede (filtri: id_articolo, id_sede, id_ubicazione, stato)
+# giacenze non nulle per articolo/sede (filtri: id_articolo, id_sede, id_ubicazione, stato; limite, cursore)
 curl "$U/api/v1/giacenze?id_articolo=500&id_sede=1" -H "$H"
 # disponibilità per (articolo, sede): fisica, in_controllo, bloccata, disponibile, riservata, libera
-curl "$U/api/v1/disponibilita?id_sede=1" -H "$H"
+curl "$U/api/v1/disponibilita?id_sede=1&limite=500" -H "$H"
 # registro movimenti, a pagine: limite (1–500, predefinito 100) e dopo_id (ultimo id_movimento già visto)
 curl "$U/api/v1/movimenti?id_articolo=500&limite=100&dopo_id=0" -H "$H"
 # ubicazioni (filtri id_sede, tipo, attiva=0|1; limite, dopo_id) e scheda con i saldi
@@ -122,7 +125,14 @@ curl "$U/api/v1/ubicazioni/12" -H "$H"
 curl "$U/api/v1/riserve?id_ordine_cliente=2000&stato=attiva" -H "$H"
 ```
 
-Per scorrere i movimenti: richiedere con `dopo_id=0`, poi ripetere con `dopo_id` = l'ultimo `id_movimento` ricevuto, finché la lista è più corta di `limite`. `giacenze` e `disponibilita` **non sono paginate** in M1.
+Per scorrere i movimenti: richiedere con `dopo_id=0`, poi ripetere con `dopo_id` = l'ultimo `id_movimento` ricevuto, finché la lista è più corta di `limite`. 
+
+`giacenze` e `disponibilita` sono paginate **a cursore (keyset)**: `limite` (1–1000, predefinito 500) e `cursore`. La risposta contiene `cursore_successivo` (stringa, oppure `null` se non ci sono altre righe): per la pagina seguente ripetere la stessa richiesta con `cursore=<cursore_successivo>`. Per `giacenze` il cursore identifica (articolo, ubicazione, stato) e le righe sono ordinate per quella terna; per `disponibilita` identifica (articolo, sede) e l'ordine è per `id_articolo`, poi `id_sede`. Un cursore malformato → `400`. Esempio:
+
+```bash
+curl "$U/api/v1/disponibilita?limite=500" -H "$H"                       # → {"ok":true,"dati":[...],"cursore_successivo":"500.1"}
+curl "$U/api/v1/disponibilita?limite=500&cursore=500.1" -H "$H"        # finché cursore_successivo è null
+```
 
 `disponibile` = quantità fisica in stato disponibile; `libera` = `disponibile` − `riservata` (può risultare negativa, vedi C-29 in DECISIONS: una riserva può restare "scoperta" se la merce viene bloccata o rettificata dopo; il magazzino riceve un'anomalia `RISERVA_SCOPERTA`).
 
@@ -140,7 +150,7 @@ curl -X POST "$U/api/v1/comandi/release-reservation" -H "$H" -H 'Content-Type: a
   -d '{"id_riserva":77,"motivo":"ordine annullato"}'
 ```
 
-`reserve` richiede `wms:stock`; rifiuta (`422 RISERVA_OLTRE_DISPONIBILE`) se la quantità supera la `libera`, e rifiuta (`400 ERRORE_VALIDAZIONE`, campo `id_ordine_cliente`) un ordine già in stato `annullato`. **Annullare un ordine non rilascia le sue riserve**: il CRM deve chiamare `release-reservation` per ciascuna riserva dell'ordine (si trovano con `GET /api/v1/riserve?id_ordine_cliente=...&stato=attiva`). Per un articolo serializzato la quantità deve essere intera. Gli altri comandi (spostamenti, blocchi, rettifiche, storni, ubicazioni) sono per il magazzino: l'elenco completo è nell'OpenAPI.
+`reserve` richiede `wms:stock`; la `quantita` è > 0, al massimo 1.000.000.000 e con al massimo 3 decimali (altrimenti `400`); `rif_tipo` e `rif_id` vanno indicati insieme; una sede inesistente dà `409 RIFERIMENTO_MANCANTE`; rifiuta (`422 RISERVA_OLTRE_DISPONIBILE`) se la quantità supera la `libera`, e rifiuta (`400 ERRORE_VALIDAZIONE`, campo `id_ordine_cliente`) un ordine già in stato `annullato`. **Annullare un ordine non rilascia le sue riserve**: il CRM deve chiamare `release-reservation` per ciascuna riserva dell'ordine (si trovano con `GET /api/v1/riserve?id_ordine_cliente=...&stato=attiva`). Per un articolo serializzato la quantità deve essere intera. Gli altri comandi (spostamenti, blocchi, rettifiche, storni, ubicazioni) sono per il magazzino: l'elenco completo è nell'OpenAPI.
 
 ## 5. Ricevere gli avvisi (webhook)
 
@@ -174,15 +184,17 @@ Ad ogni variazione di giacenza di un (articolo, sede) il WMS invia un `POST` all
 
 È sempre uno **snapshot completo** di quell'articolo in quella sede, non una differenza.
 
+**Sequenza e accorpamento.** `sequenza` è l'id dell'evento: cresce sempre, ma **non è priva di buchi**. Prima di ogni invio il WMS scarta (stato `scartato`) gli snapshot `stock.cambiato` più vecchi dello stesso (articolo, sede) quando ne esiste uno più recente da inviare: al CRM arriva solo l'ultimo. Quindi vedrà salti di `sequenza`, ed è normale; non servono gli eventi intermedi.
+
 **Cosa deve fare il ricevente**
 
 1. Verificare la firma sui **byte grezzi** del corpo (non su un JSON riserializzato), con confronto a tempo costante.
 2. Scartare richieste con `X-NBWMS-Timestamp` più vecchio di 5 minuti (anti-replay).
 3. Deduplicare su `X-NBWMS-Evento` / `id`: la consegna è *almeno una volta*, un evento può arrivare due volte.
-4. Per ogni (`id_articolo`, `id_sede`) tenere il valore con `sequenza` più alta: gli eventi possono arrivare fuori ordine dopo un ritentativo.
+4. Per ogni (`id_articolo`, `id_sede`) tenere il valore con `sequenza` più alta (difesa in profondità: il WMS già rispetta l'ordine, ma un evento in volo può essere consegnato due volte).
 5. Rispondere **2xx entro il timeout** (predefinito 10 s). Qualsiasi altra risposta (anche 3xx: i redirect non vengono seguiti), errore di rete o timeout è un fallimento e l'evento sarà ritentato. Fare il lavoro lento dopo aver risposto.
 
-**Ritentativi**: dopo il fallimento n il WMS aspetta 10 s, 60 s, 5 min, 30 min, poi 1 ora (ripetuta). Gli eventi si inviano in ordine di id e uno che fallisce ferma la coda finché non riesce. Le 24 ore si contano dal **primo tentativo fallito** (non dalla creazione): un evento rimasto in coda mentre il webhook non era configurato o raggiungibile riceve comunque tentativi veri. Se per oltre **24 ore** i tentativi continuano a fallire l'evento è abbandonato (stato `errore`) e il magazzino riceve l'anomalia `AVVISO_CRM_NON_CONSEGNATO`: al massimo **una per ciclo di invio**, che riassume quanti eventi sono stati abbandonati e l'intervallo di id. In quel caso il CRM si riallinea leggendo `GET /api/v1/disponibilita`. Per sicurezza conviene una lettura periodica di riconciliazione.
+**Ritentativi**: dopo il fallimento n il WMS aspetta 10 s, 60 s, 5 min, 30 min, poi 1 ora (ripetuta). Gli eventi si inviano **in ordine di id** e uno che fallisce **ferma la coda** (anche fra un giro e l'altro): nessun evento successivo parte finché quello in attesa di ritentativo non è consegnato, abbandonato o sostituito da uno snapshot più recente. Quando ci sono molti eventi arretrati il WMS li invia a blocchi di 100 senza pause, finché la coda è vuota. Le 24 ore si contano dal **primo tentativo fallito** (non dalla creazione): un evento rimasto in coda mentre il webhook non era configurato o raggiungibile riceve comunque tentativi veri. Se per oltre **24 ore** i tentativi continuano a fallire l'evento è abbandonato (stato `errore`) e il magazzino riceve l'anomalia `AVVISO_CRM_NON_CONSEGNATO`: al massimo **una per ciclo di invio**, che riassume quanti eventi sono stati abbandonati e l'intervallo di id. Gli eventi `inviato` e `scartato` più vecchi di 30 giorni sono cancellati dal job notturno (gli `errore` restano). In caso di abbandono il CRM si riallinea leggendo `GET /api/v1/disponibilita`. Per sicurezza conviene una lettura periodica di riconciliazione.
 
 **Esempio Node (senza dipendenze)**
 
@@ -234,18 +246,21 @@ Ogni errore ha la stessa forma:
 { "ok": false, "errore": { "codice": "SALDO_INSUFFICIENTE", "messaggio": "…in italiano…", "campi": { "quantita": "…" } } }
 ```
 
-`campi` è presente per errori di validazione (nome campo → messaggio).
+`campi` è presente per errori di validazione (nome campo → messaggio). Tutti gli errori, anche quelli del framework (URL malformato, 405, 413, 415, 431), hanno questa forma. L'ambito del token è controllato **prima** della validazione: senza ambito si riceve `403`, mai un `400` che descrive lo schema.
 
 | HTTP | Codici | Significato |
 |---|---|---|
-| 400 | `ERRORE_VALIDAZIONE` | dati o parametri non validi, JSON malformato, chiave di idempotenza mancante |
+| 400 | `ERRORE_VALIDAZIONE` | dati o parametri non validi, JSON malformato, URL malformato, chiave di idempotenza mancante |
 | 413 | `ERRORE_VALIDAZIONE` | corpo della richiesta oltre 5 MB |
 | 415 | `ERRORE_VALIDAZIONE` | tipo di contenuto non supportato (usare `application/json`) |
 | 401 | `NON_AUTENTICATO` | token mancante, sconosciuto, revocato o scaduto |
 | 403 | `NON_AUTORIZZATO` | ambito mancante, oppure header `Origin` non ammesso |
 | 404 | `NON_TROVATO` | risorsa, tipo di anagrafica o comando inesistente |
+| 405 | `ERRORE_VALIDAZIONE` | metodo non ammesso su un percorso esistente (header `Allow`) |
+| 431 | `ERRORE_VALIDAZIONE` | intestazioni della richiesta troppo grandi |
 | 409 | `RIFERIMENTO_MANCANTE`, `CHIAVE_IDEMPOTENZA_RIUSATA`, `CONFLITTO_VERSIONE` | anagrafica collegata non ancora inviata; chiave già usata con dati diversi; versione dell'esemplare cambiata |
 | 422 | `SALDO_INSUFFICIENTE`, `RISERVA_OLTRE_DISPONIBILE`, `RISERVA_NON_ATTIVA`, `UBICAZIONE_BLOCCATA`, `UBICAZIONE_NON_ATTIVA`, `TRANSIZIONE_NON_AMMESSA`, `ESEMPLARE_RICHIESTO`, `ESEMPLARE_NON_TROVATO`, `GIA_STORNATO`, `STORNO_DI_STORNO`, `RIGHE_IN_USO`, `IMPORT_NON_VALIDO` | regola di magazzino violata: non va ritentata senza cambiare i dati |
+| 503 | `DATABASE_OCCUPATO` | il database è bloccato da un altro processo: ritentare dopo qualche istante con la stessa `Idempotency-Key` |
 | 500 | `ERRORE_INTERNO` | errore del server (i dettagli sono solo nel suo registro): ritentare con la stessa `Idempotency-Key` |
 
 ## 7. Configurazione del server (variabili d'ambiente)
@@ -267,4 +282,4 @@ Avvio: `nbwms serve`. Verifica manuale dei saldi: `nbwms verifica-saldi`. Il seg
 
 ## 8. Limiti noti di M1
 
-Nessun limite di richieste al secondo; nessun CORS per i browser (solo il controllo `Origin`); solo HTTP; `giacenze` e `disponibilita` senza paginazione; nessun accesso di persone (login) fino a M2.
+Nessun limite di richieste al secondo; nessun CORS per i browser (solo il controllo `Origin`); solo HTTP; nessun accesso di persone (login) fino a M2.

@@ -263,3 +263,9 @@ describe('A2-I2 database busy answers 503', () => {
     }
   });
 });
+
+describe('M-11 slow requests', () => {
+  it('M-11 the server drops requests that take longer than a minute', () => {
+    expect(ctx.app.server.requestTimeout).toBe(60_000);
+  });
+});

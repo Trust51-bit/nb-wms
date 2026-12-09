@@ -15,6 +15,9 @@ import { registerReadRoutes } from './routes/read.js';
 /** ImportLocationsCsv carries the whole CSV in the JSON body. */
 export const BODY_LIMIT_BYTES = 5 * 1024 * 1024;
 
+/** A request must be complete within this time (slow-connection guard, M-11). */
+export const REQUEST_TIMEOUT_MS = 60_000;
+
 export type AppDeps = {
   db: Kysely<DB>;
   config: ServerConfig;
@@ -30,6 +33,7 @@ const REDACTED = ['req.headers.authorization', 'req.headers["idempotency-key"]']
 export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify({
     bodyLimit: BODY_LIMIT_BYTES,
+    requestTimeout: REQUEST_TIMEOUT_MS,
     logger: deps.logger === true ? { level: 'info', redact: REDACTED } : false,
     clientErrorHandler: replyToClientError,
     // Bad URL encoding and the like are raised before any route: keep the envelope.
