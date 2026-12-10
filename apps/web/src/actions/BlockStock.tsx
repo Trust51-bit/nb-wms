@@ -3,13 +3,20 @@ import { formatQty } from '../format.js';
 import type { GiacenzaRow } from '../stockTypes.js';
 import { testi } from '../testi.js';
 import { ActionPanel, Recap } from './ActionPanel.js';
-import { articleOf, fieldMessage, type PanelProps, type Problems } from './panelProps.js';
+import {
+  articleOf,
+  fieldMessage,
+  type PanelProps,
+  type Problems,
+  panelError,
+} from './panelProps.js';
 import { ArticlePicker, ChoiceSelect, UnitSelect } from './pickers.js';
 import { hasReason, QuantityField, reasonError, TextAreaField } from './QuantityField.js';
 import { parseQuantity } from './quantity.js';
 import { useCommand } from './useCommand.js';
 
 const t = testi.azioni;
+const SHOWN_FIELDS = ['id_unita_prodotto', 'quantita', 'motivo_blocco', 'nota'];
 const REASON_OPTIONS = testi.motiviBlocco.map((m) => ({ value: m.codice, label: m.etichetta }));
 
 export function BlockStock({ row, onClose, onDone }: PanelProps<GiacenzaRow>) {
@@ -47,7 +54,7 @@ export function BlockStock({ row, onClose, onDone }: PanelProps<GiacenzaRow>) {
     <ActionPanel
       title={t.bloccaTitolo}
       pending={command.pending}
-      error={command.error}
+      error={panelError(command, SHOWN_FIELDS)}
       onSubmit={submit}
       onClose={onClose}
       submitLabel={t.blocca}

@@ -4,13 +4,14 @@ import type { DisponibilitaRow } from '../stockTypes.js';
 import { testi } from '../testi.js';
 import { ActionPanel } from './ActionPanel.js';
 import { type OrderOption, OrderPicker } from './OrderPicker.js';
-import { articleOf, fieldMessage, type Problems } from './panelProps.js';
+import { articleOf, fieldMessage, type Problems, panelError } from './panelProps.js';
 import { type ArticleOption, ArticlePicker, SiteSelect, useSites } from './pickers.js';
 import { QuantityField } from './QuantityField.js';
 import { parseQuantity } from './quantity.js';
 import { useCommand } from './useCommand.js';
 
 const t = testi.azioni;
+const SHOWN_FIELDS = ['id_articolo', 'id_sede', 'quantita', 'id_ordine_cliente'];
 
 /** `row` is the availability row the panel was opened on, or null for a free "new reservation". */
 export function Reserve({
@@ -58,7 +59,7 @@ export function Reserve({
       title={t.riservaTitolo}
       intro={t.riservaTesto}
       pending={command.pending}
-      error={command.error}
+      error={panelError(command, SHOWN_FIELDS)}
       onSubmit={submit}
       onClose={onClose}
       submitLabel={t.riserva}

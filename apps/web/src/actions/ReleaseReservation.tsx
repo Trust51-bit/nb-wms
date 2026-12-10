@@ -3,11 +3,12 @@ import { formatQty } from '../format.js';
 import type { RiservaRow } from '../stockTypes.js';
 import { testi } from '../testi.js';
 import { ActionPanel, Recap } from './ActionPanel.js';
-import { fieldMessage, type PanelProps } from './panelProps.js';
+import { fieldMessage, type PanelProps, panelError } from './panelProps.js';
 import { TextAreaField } from './QuantityField.js';
 import { useCommand } from './useCommand.js';
 
 const t = testi.riserve;
+const SHOWN_FIELDS = ['motivo'];
 
 export function ReleaseReservation({ row, onClose, onDone }: PanelProps<RiservaRow>) {
   const command = useCommand('release-reservation', onDone);
@@ -23,7 +24,7 @@ export function ReleaseReservation({ row, onClose, onDone }: PanelProps<RiservaR
       title={t.rilasciaTitolo}
       intro={t.rilasciaTesto}
       pending={command.pending}
-      error={command.error}
+      error={panelError(command, SHOWN_FIELDS)}
       onSubmit={submit}
       onClose={onClose}
       submitLabel={t.rilasciaConferma}

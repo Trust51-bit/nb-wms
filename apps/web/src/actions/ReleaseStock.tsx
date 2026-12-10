@@ -3,13 +3,20 @@ import { formatQty } from '../format.js';
 import type { GiacenzaRow } from '../stockTypes.js';
 import { testi } from '../testi.js';
 import { ActionPanel, Recap } from './ActionPanel.js';
-import { articleOf, fieldMessage, type PanelProps, type Problems } from './panelProps.js';
+import {
+  articleOf,
+  fieldMessage,
+  type PanelProps,
+  type Problems,
+  panelError,
+} from './panelProps.js';
 import { ArticlePicker, UnitSelect } from './pickers.js';
 import { QuantityField } from './QuantityField.js';
 import { parseQuantity } from './quantity.js';
 import { useCommand } from './useCommand.js';
 
 const t = testi.azioni;
+const SHOWN_FIELDS = ['id_unita_prodotto', 'quantita'];
 
 export function ReleaseStock({ row, onClose, onDone }: PanelProps<GiacenzaRow>) {
   const command = useCommand('release-stock', onDone);
@@ -41,7 +48,7 @@ export function ReleaseStock({ row, onClose, onDone }: PanelProps<GiacenzaRow>) 
       title={t.rilasciaTitolo}
       intro={t.rilasciaTesto}
       pending={command.pending}
-      error={command.error}
+      error={panelError(command, SHOWN_FIELDS)}
       onSubmit={submit}
       onClose={onClose}
       submitLabel={t.rilascia}

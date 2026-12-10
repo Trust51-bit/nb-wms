@@ -4,12 +4,13 @@ import { formatDateTime, formatQty } from '../format.js';
 import type { MovimentoRow } from '../stockTypes.js';
 import { testi } from '../testi.js';
 import { ActionPanel, Recap } from './ActionPanel.js';
-import { fieldMessage, type PanelProps, type Problems } from './panelProps.js';
+import { fieldMessage, type PanelProps, type Problems, panelError } from './panelProps.js';
 import { ChoiceSelect } from './pickers.js';
 import { hasReason, reasonError, TextAreaField } from './QuantityField.js';
 import { useCommand } from './useCommand.js';
 
 const t = testi.azioni;
+const SHOWN_FIELDS = ['motivo_blocco', 'motivo'];
 const REASON_OPTIONS = testi.motiviBlocco.map((m) => ({ value: m.codice, label: m.etichetta }));
 
 export function ReverseMovement({ row, onClose, onDone }: PanelProps<MovimentoRow>) {
@@ -20,7 +21,11 @@ export function ReverseMovement({ row, onClose, onDone }: PanelProps<MovimentoRo
   const [confirming, setConfirming] = useState(false);
 
   // The server says when the stock goes back to `bloccato`: only then the reason is asked for.
-  const blockReasonAsked = command.fieldErrors.motivo_blocco !== undefined;
+  // Once asked it stays: the select must not vanish when the next attempt clears the errors.
+  const [blockReasonAsked, setBlockReasonAsked] = useState(false);
+  if (!blockReasonAsked && command.fieldErrors.motivo_blocco !== undefined) {
+    setBlockReasonAsked(true);
+  }
 
   const review = () => {
     const found: Record<string, string> = {};
@@ -46,7 +51,7 @@ export function ReverseMovement({ row, onClose, onDone }: PanelProps<MovimentoRo
         title={t.stornaTitolo}
         intro={t.stornaTesto}
         pending={command.pending}
-        error={command.error}
+        error={panelError(command, SHOWN_FIELDS)}
         onSubmit={review}
         onClose={onClose}
         submitLabel={t.storna}

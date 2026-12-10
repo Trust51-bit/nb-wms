@@ -3,10 +3,12 @@ import { generatedTotal, MAX_LOCATIONS_PER_CALL, previewGeneratedCodes } from '.
 import { testi } from '../testi.js';
 import { ActionPanel } from './ActionPanel.js';
 import { LOCATION_TYPE_OPTIONS } from './CreateLocation.js';
-import { fieldMessage, type Problems } from './panelProps.js';
+import { fieldMessage, type Problems, panelError } from './panelProps.js';
 import { ChoiceSelect, SiteSelect, useSites } from './pickers.js';
 import { TextField } from './TextField.js';
 import { useCommand } from './useCommand.js';
+
+const GENERATE_FIELDS = ['id_sede', 'tipo', 'zona', 'corsie', 'scaffali', 'livelli', 'posizioni'];
 
 const t = testi.ubicazioni;
 const MAX_PART = 64;
@@ -122,7 +124,7 @@ export function GenerateLocations({
       intro={`${t.generaTesto} ${t.schema}`}
       wide
       pending={command.pending}
-      error={command.error ?? msg('input') ?? null}
+      error={panelError(command, GENERATE_FIELDS) ?? msg('input') ?? null}
       onSubmit={submit}
       onClose={onClose}
       submitLabel={t.genera}

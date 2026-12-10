@@ -1,3 +1,5 @@
+import type { FieldErrors } from '../api.js';
+import { testi } from '../testi.js';
 import type { ArticleOption } from './pickers.js';
 
 export type PanelProps<Row> = {
@@ -31,4 +33,19 @@ export function fieldMessage(
   name: string,
 ): string | undefined {
   return local[name] ?? server[name];
+}
+
+/**
+ * The panel's alert text: the server's general message plus every field error that no field in
+ * the panel displays (so a rejection is never silent), each with its Italian label.
+ */
+export function panelError(
+  command: { error: string | null; fieldErrors: FieldErrors },
+  shown: readonly string[],
+): string | null {
+  const leftovers = Object.entries(command.fieldErrors)
+    .filter(([name]) => !shown.includes(name))
+    .map(([name, message]) => `${testi.campi[name] ?? name}: ${message}`);
+  const parts = [...(command.error === null ? [] : [command.error]), ...leftovers];
+  return parts.length === 0 ? null : parts.join(' ');
 }

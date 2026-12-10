@@ -4,12 +4,13 @@ import type { UbicazioneRow } from '../stockTypes.js';
 import { testi } from '../testi.js';
 import { ActionPanel, Recap } from './ActionPanel.js';
 import { LOCATION_TYPE_OPTIONS } from './CreateLocation.js';
-import { fieldMessage, type PanelProps, type Problems } from './panelProps.js';
+import { fieldMessage, type PanelProps, type Problems, panelError } from './panelProps.js';
 import { ChoiceSelect } from './pickers.js';
 import { TextField } from './TextField.js';
 import { useCommand } from './useCommand.js';
 
 const t = testi.ubicazioni;
+const SHOWN_FIELDS = ['descrizione', 'tipo', 'attiva', 'bloccata'];
 const MAX_DESCRIPTION = 500;
 
 function Checkbox({
@@ -73,7 +74,7 @@ export function UpdateLocation({ row, onClose, onDone }: PanelProps<UbicazioneRo
       title={t.modificaTitolo}
       intro={t.modificaTesto}
       pending={command.pending}
-      error={command.error}
+      error={panelError(command, SHOWN_FIELDS)}
       onSubmit={submit}
       onClose={onClose}
     >

@@ -3,13 +3,20 @@ import { formatQty } from '../format.js';
 import type { GiacenzaRow } from '../stockTypes.js';
 import { testi } from '../testi.js';
 import { ActionPanel, Recap } from './ActionPanel.js';
-import { articleOf, fieldMessage, type PanelProps, type Problems } from './panelProps.js';
+import {
+  articleOf,
+  fieldMessage,
+  type PanelProps,
+  type Problems,
+  panelError,
+} from './panelProps.js';
 import { ArticlePicker, LocationSelect, UnitSelect, useLocations } from './pickers.js';
 import { QuantityField } from './QuantityField.js';
 import { parseQuantity } from './quantity.js';
 import { useCommand } from './useCommand.js';
 
 const t = testi.azioni;
+const SHOWN_FIELDS = ['id_articolo', 'id_ubicazione_a', 'id_unita_prodotto', 'quantita'];
 
 export function MoveStock({ row, onClose, onDone }: PanelProps<GiacenzaRow>) {
   const command = useCommand('move-stock', onDone);
@@ -56,7 +63,7 @@ export function MoveStock({ row, onClose, onDone }: PanelProps<GiacenzaRow>) {
       title={t.spostaTitolo}
       intro={t.spostaTesto}
       pending={command.pending}
-      error={command.error}
+      error={panelError(command, SHOWN_FIELDS)}
       onSubmit={submit}
       onClose={onClose}
     >

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createCommandRunner } from '../src/actions/useCommand.js';
+import { createCommandRunner, shareInFlight } from '../src/actions/useCommand.js';
 import { ApiError } from '../src/api.js';
 
 function deferred<T>() {
@@ -99,5 +99,46 @@ describe('createCommandRunner', () => {
     await runner.submit({ a: 1 });
 
     expect(send).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('shareInFlight', () => {
+  it('gives a second call made while the first runs the first call result', async () => {
+    // Arrange
+    const gate = deferred<boolean>();
+    const work = vi.fn((_body: unknown) => gate.promise);
+    const guarded = shareInFlight(work);
+
+    // Act: a double confirm click
+    const first = guarded({ a: 1 });
+    const second = guarded({ a: 2 });
+    gate.resolve(false);
+
+    // Assert: one run, and both callers see the real outcome (not a made-up "busy" false)
+    expect(await first).toBe(false);
+    expect(await second).toBe(false);
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(work).toHaveBeenCalledWith({ a: 1 });
+  });
+
+  it('runs again once the previous call has settled', async () => {
+    const work = vi.fn(async (_body: unknown) => true);
+    const guarded = shareInFlight(work);
+
+    await guarded(1);
+    await guarded(2);
+
+    expect(work).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets a later call run after a failure', async () => {
+    const work = vi
+      .fn<(body: unknown) => Promise<boolean>>()
+      .mockRejectedValueOnce(new Error('x'))
+      .mockResolvedValueOnce(true);
+    const guarded = shareInFlight(work);
+
+    await expect(guarded(1)).rejects.toThrow('x');
+    expect(await guarded(1)).toBe(true);
   });
 });

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CSV_LOCATION_TYPES } from '../locations.js';
 import { testi } from '../testi.js';
 import { ActionPanel } from './ActionPanel.js';
-import { fieldMessage, type Problems } from './panelProps.js';
+import { fieldMessage, type Problems, panelError } from './panelProps.js';
 import { ChoiceSelect, SiteSelect, useSites } from './pickers.js';
 import { TextField } from './TextField.js';
 import { useCommand } from './useCommand.js';
@@ -24,6 +24,7 @@ const RACK_FIELDS: ReadonlyArray<[RackKey, string]> = [
   ['livello', t.livello],
   ['posizione', t.posizione],
 ];
+const SHOWN_FIELDS = ['id_sede', 'codice', 'descrizione', 'tipo'];
 
 export function CreateLocation({
   defaultSite,
@@ -81,7 +82,7 @@ export function CreateLocation({
       title={t.creaTitolo}
       intro={t.creaTesto}
       pending={command.pending}
-      error={command.error}
+      error={panelError(command, [...SHOWN_FIELDS, ...RACK_FIELDS.map(([key]) => key)])}
       onSubmit={submit}
       onClose={onClose}
       submitLabel={t.nuova}

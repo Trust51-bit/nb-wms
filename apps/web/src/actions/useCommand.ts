@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type FieldErrors, uuidV4 } from '../api.js';
 import { useToast } from '../components/Toast.js';
 import { testi } from '../testi.js';
@@ -50,6 +50,22 @@ export function createCommandRunner(
   };
 }
 
+/**
+ * Makes concurrent calls share one run: a call made while another is in flight gets that run's
+ * result instead of starting (or faking) a second one. Callers can therefore trust the answer.
+ */
+export function shareInFlight<A, R>(work: (arg: A) => Promise<R>): (arg: A) => Promise<R> {
+  let current: Promise<R> | null = null;
+  return (arg) => {
+    if (current === null) {
+      current = work(arg).finally(() => {
+        current = null;
+      });
+    }
+    return current;
+  };
+}
+
 export type CommandState = {
   submit: (body: unknown) => Promise<boolean>;
   pending: boolean;
@@ -66,16 +82,17 @@ export type CommandState = {
  */
 export function useCommand(nome: string, onDone: (result: unknown) => void): CommandState {
   const toast = useToast();
-  const runner = useMemo(() => createCommandRunner(nome), [nome]);
+  // One runner (hence one idempotency key) per panel opening, kept for the component's life.
+  const [runner] = useState(() => createCommandRunner(nome));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>(NO_FIELDS);
   const alive = useRef(true);
-  // Synchronous guard: state updates are async, a second click can arrive before `pending` renders.
-  const busy = useRef(false);
   // Latest onDone without re-creating submit on every render.
   const done = useRef(onDone);
   done.current = onDone;
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
 
   useEffect(() => {
     alive.current = true;
@@ -84,28 +101,24 @@ export function useCommand(nome: string, onDone: (result: unknown) => void): Com
     };
   }, []);
 
-  const submit = useCallback(
-    async (body: unknown): Promise<boolean> => {
-      if (busy.current) return false;
-      busy.current = true;
+  const run = useRef(
+    shareInFlight(async (body: unknown): Promise<boolean> => {
       setPending(true);
       setError(null);
       setFieldErrors(NO_FIELDS);
       const outcome = await runner.submit(body);
       if (outcome.ok) {
-        toast(testi.azioni.registrata, 'successo');
+        toastRef.current(testi.azioni.registrata, 'successo');
         done.current(outcome.result);
         return true;
       }
-      busy.current = false;
       if (alive.current) {
         setPending(false);
         setError(outcome.message);
         setFieldErrors(outcome.fields);
       }
       return false;
-    },
-    [runner, toast],
+    }),
   );
 
   const clearError = useCallback(() => {
@@ -113,5 +126,5 @@ export function useCommand(nome: string, onDone: (result: unknown) => void): Com
     setFieldErrors(NO_FIELDS);
   }, []);
 
-  return { submit, pending, error, fieldErrors, clearError };
+  return { submit: run.current, pending, error, fieldErrors, clearError };
 }

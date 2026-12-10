@@ -4,13 +4,20 @@ import { formatQty } from '../format.js';
 import type { GiacenzaRow } from '../stockTypes.js';
 import { testi } from '../testi.js';
 import { ActionPanel, Recap } from './ActionPanel.js';
-import { articleOf, fieldMessage, type PanelProps, type Problems } from './panelProps.js';
+import {
+  articleOf,
+  fieldMessage,
+  type PanelProps,
+  type Problems,
+  panelError,
+} from './panelProps.js';
 import { ArticlePicker, ChoiceSelect, UnitSelect } from './pickers.js';
 import { hasReason, QuantityField, reasonError, TextAreaField } from './QuantityField.js';
 import { parseQuantity } from './quantity.js';
 import { useCommand } from './useCommand.js';
 
 const t = testi.azioni;
+const SHOWN_FIELDS = ['tipo', 'stato', 'id_unita_prodotto', 'quantita', 'motivo_blocco', 'motivo'];
 const TYPE_IN = { value: 'ADJUSTMENT_IN', label: t.rettificaIn };
 const TYPE_OUT = { value: 'ADJUSTMENT_OUT', label: t.rettificaOut };
 const STATE_OPTIONS = Object.entries(testi.stati).map(([value, label]) => ({ value, label }));
@@ -33,6 +40,10 @@ export function AdjustAuthorized({ row, onClose, onDone }: PanelProps<GiacenzaRo
   const [draft, setDraft] = useState<Draft | null>(null);
 
   // The block reason is needed exactly when the adjustment brings stock in as `bloccato`.
+  const [serverAskedBlockReason, setServerAskedBlockReason] = useState(false);
+  if (!serverAskedBlockReason && command.fieldErrors.motivo_blocco !== undefined) {
+    setServerAskedBlockReason(true);
+  }
   const needsBlockReason = tipo === 'ADJUSTMENT_IN' && stato === 'bloccato';
 
   const review = () => {
@@ -76,7 +87,7 @@ export function AdjustAuthorized({ row, onClose, onDone }: PanelProps<GiacenzaRo
       <ActionPanel
         title={t.rettificaTitolo}
         pending={command.pending}
-        error={command.error}
+        error={panelError(command, SHOWN_FIELDS)}
         onSubmit={review}
         onClose={onClose}
         submitLabel={t.rettifica}
@@ -115,7 +126,7 @@ export function AdjustAuthorized({ row, onClose, onDone }: PanelProps<GiacenzaRo
         ) : (
           <QuantityField value={quantity} onChange={setQuantity} error={msg('quantita')} />
         )}
-        {needsBlockReason || command.fieldErrors.motivo_blocco !== undefined ? (
+        {needsBlockReason || serverAskedBlockReason ? (
           <ChoiceSelect
             label={t.motivoBlocco}
             value={blockReason}
