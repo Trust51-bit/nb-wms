@@ -87,7 +87,7 @@ export function apiContext(
   return {
     db: deps.db,
     actor,
-    origin: 'api',
+    origin: actor.kind === 'utente' ? 'ui' : 'api',
     idempotencyKey,
     ip,
     ...(deps.onCommitted === undefined ? {} : { onCommitted: deps.onCommitted }),

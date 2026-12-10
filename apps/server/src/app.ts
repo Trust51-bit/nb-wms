@@ -71,7 +71,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const assertDatabaseIntact = deps.assertDatabaseIntact;
   if (assertDatabaseIntact !== undefined)
     app.addHook('onRequest', async () => assertDatabaseIntact());
-  app.addHook('onRequest', originGuard(deps.config.allowedOrigins));
+  app.addHook('onRequest', originGuard(deps.config));
   registerOpenApiRoute(app);
   const now = deps.now ?? (() => new Date());
   const routeDeps = routeDepsOf(deps, app.log);
@@ -87,18 +87,27 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   return app;
 }
 
+const LOOPBACK_HOST = /^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost|\[::1\])(?::\d{1,5})?$/i;
+const LOOPBACK_BINDS = new Set(['127.0.0.1', 'localhost', '::1']);
+
 /**
- * CONTEXT §5.6: a browser Origin must be allowed or equal to the host being served
- * (`http://<Host>`, the same-origin UI); no Origin (server to server) passes.
+ * CONTEXT §5.6: a browser Origin must be allowed, or equal `http://<Host>` when that Host is
+ * loopback (the same-origin UI); no Origin (server to server) passes. While the server is
+ * bound to loopback, a non-loopback Host is refused outright (DNS-rebinding guard).
  */
-function originGuard(allowedOrigins: readonly string[]) {
-  const allowed = new Set(allowedOrigins);
+function originGuard(config: Pick<ServerConfig, 'allowedOrigins' | 'host'>) {
+  const allowed = new Set(config.allowedOrigins);
+  const loopbackBound = LOOPBACK_BINDS.has(config.host.toLowerCase());
   return async (request: {
     headers: { origin?: string | undefined; host?: string | undefined };
   }) => {
     const { origin, host } = request.headers;
+    const loopbackHost = host !== undefined && LOOPBACK_HOST.test(host);
+    if (loopbackBound && !loopbackHost) {
+      throw new DomainError('NON_AUTORIZZATO', 'Richiesta da un indirizzo non ammesso.');
+    }
     if (origin === undefined || allowed.has(origin)) return;
-    if (host !== undefined && origin === `http://${host}`) return;
+    if (loopbackHost && origin === `http://${host}`) return;
     throw new DomainError('NON_AUTORIZZATO', 'Origine della richiesta non ammessa.');
   };
 }

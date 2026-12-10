@@ -265,3 +265,79 @@ describe('Origin and tokens', () => {
     expect(noScope.statusCode).toBe(403);
   });
 });
+
+describe('DNS rebinding guard', () => {
+  it('foreign Host with matching Origin is 403', async () => {
+    const cookie = await loggedIn('a@esempio.it', 'consultazione');
+    const res = await getSession(cookie, {
+      host: 'evil.example:8420',
+      origin: 'http://evil.example:8420',
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().errore.messaggio).toBe('Richiesta da un indirizzo non ammesso.');
+  });
+
+  it('foreign Host without Origin is 403 on a loopback-bound server', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/giacenze',
+      headers: { host: 'evil.example' },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('loopback Hosts are accepted', async () => {
+    for (const host of [
+      '127.0.0.1',
+      'localhost',
+      '127.0.0.1:8420',
+      'localhost:8420',
+      '[::1]:8420',
+    ]) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/openapi.json',
+        headers: { host },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+  });
+
+  it('a non-loopback bind does not restrict Host', async () => {
+    const open = buildApp({ db: ctx.db, config: { ...ctx.config, host: '0.0.0.0' } });
+    const res = await open.inject({
+      method: 'GET',
+      url: '/api/v1/openapi.json',
+      headers: { host: 'wms.example.it' },
+    });
+    expect(res.statusCode).toBe(200);
+    await open.close();
+  });
+});
+
+describe('audit origin', () => {
+  const create = (headers: Record<string, string>, codice: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/comandi/create-location',
+      headers: { ...headers, 'idempotency-key': `o-${codice}` },
+      payload: { codice, descrizione: codice, id_sede: ctx.siteId, tipo: 'stoccaggio' },
+    });
+  const originOf = async () =>
+    (
+      await ctx.db
+        .selectFrom('AUDIT_EVENTO')
+        .select('origine')
+        .orderBy('id_audit', 'desc')
+        .executeTakeFirstOrThrow()
+    ).origine;
+
+  it('session actors record ui, tokens record api', async () => {
+    const cookie = await loggedIn('ad@esempio.it', 'amministratore');
+    expect((await create({ cookie }, 'Z-01')).statusCode).toBe(200);
+    expect(await originOf()).toBe('ui');
+    const { token } = await tokenWith(ctx.db, ['wms:admin']);
+    expect((await create(bearer(token), 'Z-02')).statusCode).toBe(200);
+    expect(await originOf()).toBe('api');
+  });
+});
