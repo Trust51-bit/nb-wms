@@ -84,7 +84,7 @@ export function Movimenti() {
         </span>
       ),
     },
-    { key: 'sede', header: t.colSede, render: (m) => m.sede_nome },
+    { key: 'sede-mov', header: t.colSede, render: (m) => m.sede_nome },
     {
       key: 'storno',
       header: t.colStorno,

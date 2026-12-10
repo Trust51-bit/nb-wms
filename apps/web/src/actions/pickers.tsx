@@ -167,10 +167,12 @@ export function ArticlePicker({
 
 type LoadedOptions<T> = { data: T[] | null; error: string | null; loading: boolean };
 
-function optionsHint(state: LoadedOptions<unknown>): string | undefined {
-  if (state.error !== null) return testi.azioni.erroreOpzioni;
-  if (state.loading) return testi.azioni.caricamentoOpzioni;
-  return undefined;
+/** A failed load is an error of the field; a load in progress is only a hint (not red). */
+function optionsError(state: LoadedOptions<unknown>): string | undefined {
+  return state.error === null ? undefined : testi.azioni.erroreOpzioni;
+}
+function optionsLoading(state: LoadedOptions<unknown>): string | undefined {
+  return state.loading && state.error === null ? testi.azioni.caricamentoOpzioni : undefined;
 }
 
 export function LocationSelect({
@@ -207,7 +209,7 @@ export function LocationSelect({
       l.descrizione.toLowerCase().includes(needle),
   );
   return (
-    <Field label={label} error={error ?? optionsHint(locations)}>
+    <Field label={label} error={error ?? optionsError(locations)} hint={optionsLoading(locations)}>
       {(props) => (
         <>
           {searchable && all.length >= SEARCH_BOX_FROM ? (
@@ -260,7 +262,7 @@ export function SiteSelect({
   locked?: boolean;
 }) {
   return (
-    <Field label={label} error={error ?? optionsHint(sites)}>
+    <Field label={label} error={error ?? optionsError(sites)} hint={optionsLoading(sites)}>
       {(props) => (
         <select
           {...props}

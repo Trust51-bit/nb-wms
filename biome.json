@@ -6,6 +6,8 @@
       "!**/dist",
       "!**/.tsbuild",
       "!**/coverage",
+      "!**/test-results",
+      "!**/playwright-report",
       "!docs/riferimenti",
       "!.superpowers",
       "!**/*.md"

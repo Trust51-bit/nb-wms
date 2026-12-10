@@ -7,6 +7,11 @@ export type Column<T> = {
   numeric?: boolean;
 };
 
+/** `col-<key>` lets the stylesheet keep codes, places and the actions column on one line. */
+function cellClass(column: Pick<Column<unknown>, 'key' | 'numeric'>): string {
+  return column.numeric ? `num col-${column.key}` : `col-${column.key}`;
+}
+
 export function DataTable<T>({
   columns,
   rows,
@@ -30,7 +35,7 @@ export function DataTable<T>({
         <thead>
           <tr>
             {columns.map((c) => (
-              <th key={c.key} scope="col" className={c.numeric ? 'num' : undefined}>
+              <th key={c.key} scope="col" className={cellClass(c)}>
                 {c.header}
               </th>
             ))}
@@ -40,7 +45,7 @@ export function DataTable<T>({
           {rows.map((row) => (
             <tr key={rowKey(row)} className={rowClass?.(row)}>
               {columns.map((c) => (
-                <td key={c.key} className={c.numeric ? 'num' : undefined}>
+                <td key={c.key} className={cellClass(c)}>
                   {c.render(row)}
                 </td>
               ))}

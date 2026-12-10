@@ -340,6 +340,13 @@ a.stat:hover {
   align-items: start;
 }
 
+/* The movements table needs about 780 px: below 1400 px the two cards stack instead of clipping. */
+@media (max-width: 1400px) {
+  .dash-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---------- Tables ---------- */
 .table-wrap {
   overflow: auto;
@@ -376,6 +383,64 @@ a.stat:hover {
 }
 .table tbody tr:hover td {
   background: var(--surface-2);
+}
+/* Codes and places stay on one line; the row actions stay in view when the table scrolls. */
+.table .mono,
+.table .col-codice,
+.table .col-ordine,
+.table .col-azioni {
+  white-space: nowrap;
+}
+.table .col-azioni {
+  position: sticky;
+  right: 0;
+  background: var(--surface);
+  box-shadow: -1px 0 0 var(--border);
+}
+.table th.col-azioni {
+  z-index: 2;
+  background: var(--surface-2);
+  text-align: right;
+}
+.table tbody tr:hover td.col-azioni {
+  background: var(--surface-2);
+}
+.table tbody tr.row-alert td.col-azioni,
+.table tbody tr.row-bad td.col-azioni {
+  background: var(--danger-bg);
+}
+/* Movements: the Da → A codes already say where, so the site column goes first when space is short. */
+@media (max-width: 1400px) {
+  .table .col-sede-mov {
+    display: none;
+  }
+}
+/* A site name wraps onto two lines rather than widening the table. */
+.table .col-sede,
+.table .col-cliente {
+  min-width: 130px;
+}
+@media (max-width: 1100px) {
+  .table th,
+  .table td {
+    padding-inline: 8px;
+  }
+  .table th {
+    letter-spacing: 0.02em;
+  }
+  /* Secondary timestamps give way so the actions fit next to the data. */
+  .table .col-agg,
+  .table .col-chiusa,
+  .table .col-storno,
+  .table .col-ctl,
+  .table .col-blk {
+    display: none;
+  }
+  .table .row-actions {
+    flex-wrap: wrap;
+    width: 132px;
+    margin-left: auto;
+  }
 }
 .table .num {
   text-align: right;
@@ -775,7 +840,7 @@ a.stat:hover {
     --sidebar-w: 208px;
   }
   .main {
-    padding: var(--s2) var(--s3) var(--s4);
+    padding: var(--s2) var(--s2) var(--s4);
   }
   .dash-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1080,6 +1145,9 @@ dialog::backdrop {
   font-size: var(--text-sm);
   font-weight: 600;
 }
+.recap + .preview-title {
+  margin-top: var(--s2);
+}
 .preview-total {
   font-weight: 600;
 }
@@ -1108,8 +1176,6 @@ dialog::backdrop {
   flex-direction: column;
   gap: 6px;
   margin-top: var(--s1);
-  max-height: 260px;
-  overflow-y: auto;
 }
 .check-item {
   display: flex;

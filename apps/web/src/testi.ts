@@ -456,7 +456,7 @@ export const testi = {
     colReferente: 'Referente',
     colStato: 'Stato',
     colDataOrdine: 'Data ordine',
-    colDataPromessa: 'Consegna promessa',
+    colDataPromessa: 'Consegna',
     colAzioni: 'Dettaglio',
     si: 'Sì',
     no: 'No',

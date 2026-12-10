@@ -66,5 +66,6 @@ Formato: `ID · Stato · Tema · Domanda / decisione · Predefinito · Blocca`
 | `vite` 8.4 | `@nbwms/web` (sviluppo) | build e server di sviluppo dell'interfaccia (proxy `/api`) | MIT | 2,6 MB installato, solo sviluppo (già presente per Vitest) | webpack (più configurazione), esbuild da solo (niente HMR né plugin React) |
 | `@vitejs/plugin-react` 6.3 | `@nbwms/web` (sviluppo) | trasformazione JSX e aggiornamento a caldo | MIT | 72 kB, solo sviluppo | Babel a mano (più lento, più configurazione) |
 | `@types/react` 19.3, `@types/react-dom` 19.3 | `@nbwms/web` (sviluppo) | tipi di React | MIT | solo sviluppo | — |
+| `@playwright/test` 1.65 | radice (sviluppo) | test end-to-end dell'interfaccia in un browser vero (flusso demo, sessione scaduta, doppio clic) e giro di schermate per la revisione visiva; in CI gira nel job `e2e`, non in `npm test` | Apache-2.0 | solo sviluppo; il browser (Chromium, circa 100 MB) si scarica a parte con `npx playwright install chromium` e non entra nel repository né nell'eseguibile | Cypress (più pesante, licenza e dashboard a pagamento), test con jsdom/Testing Library (non vedono layout, dialog nativi e cookie reali), Selenium (più configurazione) |
 
 Nessun addon nativo. `better-sqlite3` resta solo come fallback documentato, non installato.
