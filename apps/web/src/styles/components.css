@@ -411,8 +411,24 @@ a.stat:hover {
 }
 /* Movements: the Da → A codes already say where, so the site column goes first when space is short. */
 @media (max-width: 1400px) {
-  .table .col-sede-mov {
+  .table .col-sede-mov,
+  .table .col-agg {
     display: none;
+  }
+}
+/* Short screens: tighter sidebar so every item shows without scrolling. */
+@media (max-height: 800px) {
+  .nav-label {
+    margin-top: 10px;
+  }
+  .nav-label {
+    margin-bottom: 2px;
+  }
+  .nav-link {
+    height: 33px;
+  }
+  .sidebar nav {
+    padding-bottom: var(--s1);
   }
 }
 /* A site name wraps onto two lines rather than widening the table. */
@@ -423,13 +439,12 @@ a.stat:hover {
 @media (max-width: 1100px) {
   .table th,
   .table td {
-    padding-inline: 8px;
+    padding-inline: 6px;
   }
   .table th {
     letter-spacing: 0.02em;
   }
   /* Secondary timestamps give way so the actions fit next to the data. */
-  .table .col-agg,
   .table .col-chiusa,
   .table .col-storno,
   .table .col-ctl,
@@ -928,8 +943,11 @@ dialog::backdrop {
   align-self: flex-end;
 }
 .table-wrap-tall {
-  max-height: calc(100vh - var(--topbar-h) - 300px);
+  max-height: calc(100vh - var(--topbar-h) - 250px);
   min-height: 160px;
+}
+.toolbar-wrap ~ .card .table-wrap-tall {
+  max-height: calc(100vh - var(--topbar-h) - 340px);
 }
 .list-foot {
   display: flex;
