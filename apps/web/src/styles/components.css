@@ -321,6 +321,13 @@ a.stat:hover {
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
+.stat-value-muted {
+  font-size: var(--text-xl);
+  line-height: 1.4;
+  padding: 5px 0;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
 .stat-hint {
   font-size: var(--text-xs);
   color: var(--text-muted);
@@ -418,6 +425,14 @@ a.stat:hover {
   --badge-fg: var(--stato-disponibile);
 }
 .badge-bloccato {
+  --badge-bg: var(--stato-bloccato-bg);
+  --badge-fg: var(--stato-bloccato);
+}
+.badge-entrata {
+  --badge-bg: var(--stato-disponibile-bg);
+  --badge-fg: var(--stato-disponibile);
+}
+.badge-uscita {
   --badge-bg: var(--stato-bloccato-bg);
   --badge-fg: var(--stato-bloccato);
 }
@@ -797,8 +812,29 @@ dialog::backdrop {
   background: var(--overlay);
 }
 
-@media (min-width: 1560px) {
-  .stat-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 200;
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  background: var(--primary);
+  border: 0;
+  color: var(--on-primary);
+  font-weight: 600;
+  cursor: pointer;
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+  text-decoration: none;
+}
+.main:focus,
+.page-title:focus {
+  outline: none;
+}
+
+.nowrap {
+  white-space: nowrap;
 }

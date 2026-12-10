@@ -142,7 +142,7 @@ Le liste nuove rispondono `{"ok":true,"dati":{"elementi":[...],"prossimo":"<curs
 
 | Percorso | Contenuto |
 |---|---|
-| `GET /api/v1/cruscotto` | contatori della home, ultimi 10 movimenti, le 20 riserve scoperte peggiori (`libera` più negativa prima) e `riserve_scoperte_totale` |
+| `GET /api/v1/cruscotto` | contatori della home, ultimi 10 movimenti, le 20 riserve scoperte peggiori (`libera` più negativa prima), `riserve_scoperte_totale` e `crm_collegato` (webhook CRM configurato) |
 | `GET /api/v1/anagrafiche/{sedi,articoli,clienti,fornitori}` | elenchi; `cerca` (non per sedi) |
 | `GET /api/v1/anagrafiche/ordini?stato=&cerca=` e `/ordini/{id}` | ordini cliente; il dettaglio include le righe con codice e descrizione dell'articolo |
 | `GET /api/v1/anomalie?stato=aperta\|chiusa&tipo=` | anomalie |

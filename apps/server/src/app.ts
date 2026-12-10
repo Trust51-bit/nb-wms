@@ -126,7 +126,8 @@ function originGuard(config: Pick<ServerConfig, 'allowedOrigins' | 'host'>) {
 
 function routeDepsOf(deps: AppDeps, log: FastifyBaseLogger): RouteDeps {
   const hook = deps.onCommitted;
-  if (hook === undefined) return { db: deps.db };
+  const crmLinked = deps.config.crm.webhookUrl !== undefined;
+  if (hook === undefined) return { db: deps.db, crmLinked };
   const onCommitted = () => {
     try {
       hook();
@@ -134,7 +135,7 @@ function routeDepsOf(deps: AppDeps, log: FastifyBaseLogger): RouteDeps {
       log.error({ err: error }, 'onCommitted hook failed');
     }
   };
-  return { db: deps.db, onCommitted };
+  return { db: deps.db, onCommitted, crmLinked };
 }
 
 type RouteMatcher = (url: string) => string[];

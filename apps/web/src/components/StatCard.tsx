@@ -1,7 +1,13 @@
 import type { CSSProperties } from 'react';
 import { Icon, type IconName } from './Icon.js';
 
-export type StatTone = 'primary' | 'disponibile' | 'riservato' | 'bloccato' | 'controllo';
+export type StatTone =
+  | 'primary'
+  | 'disponibile'
+  | 'riservato'
+  | 'bloccato'
+  | 'controllo'
+  | 'neutro';
 
 export function StatCard({
   label,
@@ -10,6 +16,7 @@ export function StatCard({
   icon,
   tone = 'primary',
   href,
+  muted = false,
 }: {
   label: string;
   value: string;
@@ -17,6 +24,8 @@ export function StatCard({
   icon: IconName;
   tone?: StatTone;
   href?: string;
+  /** Text instead of a number (e.g. a feature that is not connected): smaller, grey. */
+  muted?: boolean;
 }) {
   const style = {
     '--stat-color': tone === 'primary' ? 'var(--primary)' : `var(--stato-${tone})`,
@@ -30,7 +39,7 @@ export function StatCard({
           <Icon name={icon} />
         </span>
       </div>
-      <div className="stat-value">{value}</div>
+      <div className={muted ? 'stat-value stat-value-muted' : 'stat-value'}>{value}</div>
       <div className="stat-hint">{hint ?? ' '}</div>
     </>
   );

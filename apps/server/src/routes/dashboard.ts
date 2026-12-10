@@ -16,10 +16,10 @@ export const anomaliesQuery = z.strictObject({
   ...uiPage,
 });
 
-export function registerDashboardRoutes(app: FastifyInstance, { db }: RouteDeps): void {
+export function registerDashboardRoutes(app: FastifyInstance, { db, crmLinked }: RouteDeps): void {
   app.get('/api/v1/cruscotto', async (request) => {
     actorOf(request, READ_SCOPE);
-    return ok(await dashboardOf(db));
+    return ok({ ...(await dashboardOf(db)), crm_collegato: crmLinked });
   });
   app.get('/api/v1/anomalie', async (request) => {
     actorOf(request, READ_SCOPE);

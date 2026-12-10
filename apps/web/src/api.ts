@@ -66,6 +66,21 @@ async function readEnvelope(response: Response): Promise<Envelope> {
   }
 }
 
+const UUID_BYTES = 16;
+const HEX_RADIX = 16;
+const VERSION_4 = 0x40;
+const VARIANT_RFC4122 = 0x80;
+
+/** crypto.randomUUID only exists in secure contexts; getRandomValues works everywhere. */
+export function uuidV4(source: Crypto = crypto): string {
+  if (typeof source.randomUUID === 'function') return source.randomUUID();
+  const bytes = source.getRandomValues(new Uint8Array(UUID_BYTES));
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | VERSION_4;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | VARIANT_RFC4122;
+  const hex = Array.from(bytes, (b) => b.toString(HEX_RADIX).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function nextCursor(
   elementi: readonly unknown[],
   envelope: { cursore_successivo?: string | null },
@@ -81,12 +96,15 @@ function nextCursor(
 
 export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args)) {
   let onUnauthorized: () => void = () => {};
+  // Bumped on every login/logout: a 401 for a request started earlier must not end a newer session.
+  let epoch = 0;
 
   async function request(
     path: string,
     init: RequestInit,
     options: { silent401?: boolean } = {},
   ): Promise<Extract<Envelope, { ok: true }>> {
+    const startedInEpoch = epoch;
     let response: Response;
     try {
       response = await fetchImpl(`${BASE}${path}`, { credentials: 'same-origin', ...init });
@@ -102,13 +120,24 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     const errore = envelope.ok
       ? { codice: 'ERRORE', messaggio: 'Errore imprevisto.', campi: undefined }
       : envelope.errore;
-    if (response.status === HTTP_UNAUTHORIZED && options.silent401 !== true) onUnauthorized();
+    if (
+      response.status === HTTP_UNAUTHORIZED &&
+      options.silent401 !== true &&
+      startedInEpoch === epoch
+    ) {
+      onUnauthorized();
+    }
     throw new ApiError(response.status, errore.codice, errore.messaggio, errore.campi);
   }
 
   return {
     setOnUnauthorized(callback: () => void): void {
       onUnauthorized = callback;
+    },
+
+    /** Marks a session change; in-flight requests of the old session can no longer log out. */
+    newEpoch(): void {
+      epoch += 1;
     },
 
     async get<T>(path: string, query?: Query, options?: { silent401?: boolean }): Promise<T> {
@@ -124,8 +153,11 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
         const elementi = envelope.dati as T[];
         return { elementi, prossimo: nextCursor(elementi, envelope, legacy?.idKey, query) };
       }
-      const page = envelope.dati as { elementi: T[]; prossimo: string | null };
-      return { elementi: page.elementi, prossimo: page.prossimo ?? null };
+      const page = (envelope.dati ?? {}) as Partial<Page<T>>;
+      return {
+        elementi: Array.isArray(page.elementi) ? page.elementi : [],
+        prossimo: page.prossimo ?? null,
+      };
     },
 
     async command<T>(nome: string, body: unknown, key?: string): Promise<T> {
@@ -133,7 +165,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Idempotency-Key': key ?? crypto.randomUUID(),
+          'Idempotency-Key': key ?? uuidV4(),
         },
         body: JSON.stringify(body),
       });

@@ -33,6 +33,8 @@ export const testi = {
   topbar: {
     sede: 'Sede',
     esci: 'Esci',
+    erroreUscita: 'Uscita non confermata dal server: controlla la connessione.',
+    saltaAlContenuto: 'Vai al contenuto',
     temaScuro: 'Passa al tema scuro',
     temaChiaro: 'Passa al tema chiaro',
   },
@@ -62,6 +64,8 @@ export const testi = {
     bloccati: 'Pezzi bloccati',
     anomalie: 'Anomalie aperte',
     avvisiCrm: 'Avvisi CRM in coda',
+    crmNonCollegato: 'CRM non collegato',
+    crmNonCollegatoTesto: 'Nessun avviso da inviare',
     inControllo: (n: string) => `${n} in controllo`,
     inErrore: (n: string) => `${n} in errore`,
     ultimiMovimenti: 'Ultimi movimenti',

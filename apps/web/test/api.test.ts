@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createApi } from '../src/api.js';
+import { ApiError, createApi, uuidV4 } from '../src/api.js';
 
 type Call = { url: string; init: RequestInit };
 
@@ -101,5 +101,72 @@ describe('api', () => {
     const api = createApi(impl);
 
     await expect(api.get('/x')).rejects.toMatchObject({ status: 0, codice: 'RETE' });
+  });
+
+  it('list tolerates a malformed dati payload', async () => {
+    const { impl } = fakeFetch([
+      { status: 200, body: { ok: true, dati: null } },
+      { status: 200, body: { ok: true, dati: { elementi: 'x' } } },
+    ]);
+    const api = createApi(impl);
+
+    expect(await api.list('/anomalie')).toEqual({ elementi: [], prossimo: null });
+    expect(await api.list('/anomalie')).toEqual({ elementi: [], prossimo: null });
+  });
+
+  it('a 401 from a request started under an older session does not fire the callback', async () => {
+    let release: (r: Response) => void = () => {};
+    const slow = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const api = createApi((() => slow) as unknown as typeof fetch);
+    const onUnauthorized = vi.fn();
+    api.setOnUnauthorized(onUnauthorized);
+
+    const pending = api.get('/cruscotto').catch((e: unknown) => e);
+    api.newEpoch(); // a new login happened while the request was in flight
+    release(
+      new Response(
+        JSON.stringify({ ok: false, errore: { codice: 'NON_AUTENTICATO', messaggio: 'No' } }),
+        {
+          status: 401,
+        },
+      ),
+    );
+
+    expect(await pending).toMatchObject({ status: 401 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+describe('uuidV4', () => {
+  it('builds a valid v4 UUID from getRandomValues when randomUUID is missing', () => {
+    const fake = {
+      getRandomValues: (bytes: Uint8Array) => {
+        bytes.forEach((_, i) => {
+          bytes[i] = (i * 37 + 11) % 256;
+        });
+        return bytes;
+      },
+    } as unknown as Crypto;
+
+    const id = uuidV4(fake);
+
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(uuidV4(fake)).toBe(id);
+  });
+
+  it('api.command works when crypto.randomUUID is unavailable', async () => {
+    const original = crypto.randomUUID;
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      const { impl, calls } = fakeFetch([{ status: 200, body: { ok: true, dati: {} } }]);
+      await createApi(impl).command('move-stock', {});
+      expect(new Headers(calls[0]?.init.headers).get('Idempotency-Key')).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+    } finally {
+      Object.defineProperty(crypto, 'randomUUID', { value: original, configurable: true });
+    }
   });
 });

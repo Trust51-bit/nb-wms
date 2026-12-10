@@ -16,6 +16,8 @@ export type RouteDeps = {
   db: Kysely<DB>;
   /** Already guarded: never throws. */
   onCommitted?: () => void;
+  /** True when a CRM webhook URL is configured (the dashboard hides CRM alerts otherwise). */
+  crmLinked: boolean;
 };
 
 /** The authenticated actor, checked for `scope` when given. */

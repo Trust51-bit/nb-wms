@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { api } from './api.js';
+import { useToast } from './components/Toast.js';
 import { navigate } from './router.js';
 import { testi } from './testi.js';
 
@@ -27,6 +28,7 @@ type SessionValue = {
   ruolo: Role | undefined;
   /** Message to show on the login screen (e.g. expired session). */
   avviso: string | null;
+  clearAvviso: () => void;
   login: (utente: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 };
@@ -44,10 +46,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [stato, setStato] = useState<SessionValue['stato']>('caricamento');
   const [utente, setUtente] = useState<SessionUser | null>(null);
   const [avviso, setAvviso] = useState<string | null>(null);
+  const toast = useToast();
 
   useEffect(() => {
     // Any 401 after login means the session is gone: drop all state and go to the login screen.
     api.setOnUnauthorized(() => {
+      api.newEpoch();
       setUtente(null);
       setStato('anonima');
       setAvviso(testi.accesso.sessioneScaduta);
@@ -67,6 +71,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       utente: loginIdentifier(nome),
       password,
     });
+    api.newEpoch();
     setUtente(dati.utente);
     setAvviso(null);
     setStato('attiva');
@@ -76,17 +81,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     try {
       await api.send('DELETE', '/sessione');
+    } catch {
+      // The session may still be alive on the server; leave the screen anyway and say so.
+      toast(testi.topbar.erroreUscita, 'errore');
     } finally {
+      api.newEpoch();
       setUtente(null);
       setStato('anonima');
       setAvviso(null);
       navigate('#/accesso');
     }
-  }, []);
+  }, [toast]);
+
+  const clearAvviso = useCallback(() => setAvviso(null), []);
 
   const value = useMemo<SessionValue>(
-    () => ({ stato, utente, ruolo: utente?.ruolo, avviso, login, logout }),
-    [stato, utente, avviso, login, logout],
+    () => ({ stato, utente, ruolo: utente?.ruolo, avviso, clearAvviso, login, logout }),
+    [stato, utente, avviso, clearAvviso, login, logout],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from '../api.js';
-import { Badge } from '../components/Badge.js';
+import { Badge, type BadgeTone } from '../components/Badge.js';
 import { type Column, DataTable } from '../components/DataTable.js';
 import { EmptyState } from '../components/EmptyState.js';
 import { Spinner } from '../components/Spinner.js';
@@ -33,20 +33,35 @@ type Cruscotto = {
   anomalie_aperte: number;
   avvisi_crm_in_coda: number;
   avvisi_crm_in_errore: number;
+  crm_collegato: boolean;
   ultimi_movimenti: Movimento[];
   riserve_scoperte: RiservaScoperta[];
   riserve_scoperte_totale: number;
 };
 
 const t = testi.cruscotto;
+const MOVEMENT_TONE: Readonly<Record<string, BadgeTone>> = {
+  INBOUND: 'entrata',
+  ADJUSTMENT_IN: 'entrata',
+  OUTBOUND: 'uscita',
+  ADJUSTMENT_OUT: 'uscita',
+};
 const place = (id: number | null) => (id === null ? '—' : `#${id}`);
 
 const MOVEMENT_COLUMNS: readonly Column<Movimento>[] = [
-  { key: 'data', header: t.colData, render: (m) => formatDateTime(m.registrato_il) },
+  {
+    key: 'data',
+    header: t.colData,
+    render: (m) => <span className="nowrap">{formatDateTime(m.registrato_il)}</span>,
+  },
   {
     key: 'tipo',
     header: t.colTipo,
-    render: (m) => <Badge tone="riservato">{testi.movimentiTipi[m.tipo] ?? m.tipo}</Badge>,
+    render: (m) => (
+      <Badge tone={MOVEMENT_TONE[m.tipo] ?? 'neutro'}>
+        {testi.movimentiTipi[m.tipo] ?? m.tipo}
+      </Badge>
+    ),
   },
   { key: 'art', header: t.colArticolo, render: (m) => `#${m.id_articolo}` },
   { key: 'qta', header: t.colQuantita, numeric: true, render: (m) => formatQty(m.quantita) },
@@ -158,13 +173,25 @@ function DashboardBody({ dati }: { dati: Cruscotto }) {
           tone="controllo"
           href="#/anomalie"
         />
-        <StatCard
-          label={t.avvisiCrm}
-          value={formatQty(dati.avvisi_crm_in_coda)}
-          hint={t.inErrore(formatQty(dati.avvisi_crm_in_errore))}
-          icon="bell"
-          href="#/sistema"
-        />
+        {dati.crm_collegato ? (
+          <StatCard
+            label={t.avvisiCrm}
+            value={formatQty(dati.avvisi_crm_in_coda)}
+            hint={t.inErrore(formatQty(dati.avvisi_crm_in_errore))}
+            icon="bell"
+            href="#/sistema"
+          />
+        ) : (
+          <StatCard
+            label={t.avvisiCrm}
+            value={t.crmNonCollegato}
+            hint={t.crmNonCollegatoTesto}
+            icon="bell"
+            tone="neutro"
+            muted
+            href="#/sistema"
+          />
+        )}
       </div>
       <div className="dash-grid">
         <section className="card" aria-labelledby="t-mov">

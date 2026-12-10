@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
 import { createSession } from '../src/sessions.js';
 import { bearer, createTestContext, seedStock, type TestContext, tokenWith } from './helpers.js';
 
@@ -92,6 +94,29 @@ describe('dashboard', () => {
         libera: -3,
       },
     ]);
+  });
+});
+
+describe('dashboard CRM link flag', () => {
+  it('crm_collegato is false without a webhook URL and true with one', async () => {
+    const without = (await get('/api/v1/cruscotto')).json().dati;
+    const config = loadConfig(undefined, {
+      NBWMS_CRM_WEBHOOK_URL: 'https://crm.example.test/hook',
+      NBWMS_CRM_WEBHOOK_SECRET: 'segreto',
+    });
+    const linkedApp = buildApp({ db: ctx.db, config });
+    await linkedApp.ready();
+    const withUrl = (
+      await linkedApp.inject({
+        method: 'GET',
+        url: '/api/v1/cruscotto',
+        headers: bearer(reader),
+      })
+    ).json().dati;
+    await linkedApp.close();
+
+    expect(without.crm_collegato).toBe(false);
+    expect(withUrl.crm_collegato).toBe(true);
   });
 });
 

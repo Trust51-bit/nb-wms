@@ -15,7 +15,7 @@ const DEMO_USERS = [
 const DEMO_PASSWORD = 'demo';
 
 export function Login() {
-  const { login, avviso } = useSession();
+  const { login, avviso, clearAvviso } = useSession();
   const { theme, toggle } = useTheme();
   const [utente, setUtente] = useState('');
   const [password, setPassword] = useState('');
@@ -112,6 +112,7 @@ export function Login() {
                     setUtente(u.utente);
                     setPassword(DEMO_PASSWORD);
                     setErrore(null);
+                    clearAvviso();
                   }}
                 >
                   <strong>{u.utente}</strong>

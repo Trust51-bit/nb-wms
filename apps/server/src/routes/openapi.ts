@@ -117,7 +117,7 @@ function interfacePaths(): Record<string, Operation> {
   return {
     '/api/v1/cruscotto': {
       get: objectOperation(
-        'Numeri della home; riserve scoperte: le 20 peggiori, con riserve_scoperte_totale',
+        'Numeri della home; riserve scoperte: le 20 peggiori, con riserve_scoperte_totale; crm_collegato dice se il webhook CRM è configurato',
       ),
     },
     '/api/v1/anagrafiche/sedi': { get: pagedOperation('Elenco sedi', sitesQuery) },
