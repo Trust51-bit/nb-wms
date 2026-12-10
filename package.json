@@ -1,5 +1,6 @@
 {
   "name": "nb-wms",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -13,12 +14,15 @@
     "typecheck": "tsc -b",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^4.1.12",
+    "jsdom": "^31.1.0",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }

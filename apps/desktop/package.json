@@ -5,5 +5,14 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "scripts": {
+    "build-sea": "node scripts/build-sea.mjs"
+  },
+  "dependencies": {
+    "@nbwms/server": "*"
   }
 }

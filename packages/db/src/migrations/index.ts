@@ -7,6 +7,11 @@ import * as m0005 from './0005_uscita_inventario_riordino.js';
 import * as m0006 from './0006_etichette_accessi_integrazione.js';
 import * as m0007 from './0007_viste.js';
 import * as m0008 from './0008_dati_base.js';
+import * as m0009 from './0009_comandi_outbox_sistema.js';
+import * as m0010 from './0010_outbox_primo_fallimento.js';
+import * as m0011 from './0011_sessioni.js';
+import * as m0012 from './0012_indice_storni.js';
+import * as m0013 from './0013_indice_saldi_ubicazione.js';
 
 /** All migrations, keyed by name; Kysely applies them in alphanumeric order. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -18,9 +23,14 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0006_etichette_accessi_integrazione': m0006,
   '0007_viste': m0007,
   '0008_dati_base': m0008,
+  '0009_comandi_outbox_sistema': m0009,
+  '0010_outbox_primo_fallimento': m0010,
+  '0011_sessioni': m0011,
+  '0012_indice_storni': m0012,
+  '0013_indice_saldi_ubicazione': m0013,
 };
 
-/** Master data tables (0001) plus the 44 tables of model v3 (0002-0006). */
+/** Master data tables (0001) plus the 44 tables of model v3 (0002-0006) and the command log (0009). */
 export const EXPECTED_TABLES: readonly string[] = [
   // 0001 master data
   'RUOLO',
@@ -84,6 +94,10 @@ export const EXPECTED_TABLES: readonly string[] = [
   'OUTBOX_EVENTO',
   'ESPORTAZIONE',
   'AUDIT_EVENTO',
+  // 0009 idempotent command log
+  'COMANDO_ESEGUITO',
+  // 0011 human login sessions
+  'SESSIONE',
 ];
 
 export const EXPECTED_VIEWS: readonly string[] = ['V_AVANZAMENTO_CARICO', 'V_DISPONIBILITA'];

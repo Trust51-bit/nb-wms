@@ -30,3 +30,71 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm -w @nbwms/web run build
+      - run: npm run e2e
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+
+  # Single executables (Node SEA) for each system, each smoke-tested on its own runner.
+  # Intel Mac: built and run natively on the `macos-15-intel` runner. Fallback if GitHub
+  # retires that label: build on `macos-latest` (arm64) with `--node <darwin-x64 node binary of
+  # the same version>` (no code cache, so the blob is platform independent; the script signs it
+  # ad hoc), then smoke-test with `--rosetta` (`arch -x86_64`, installing Rosetta with
+  # `softwareupdate --install-rosetta --agree-to-license` if needed).
+  eseguibili:
+    name: eseguibile ${{ matrix.artifact }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              runner: windows-latest,
+              artifact: NB-WMS-windows-x64,
+              exe: NB-WMS.exe,
+              launcher: none,
+            }
+          - { runner: macos-latest, artifact: NB-WMS-macos-arm64, exe: NB-WMS, launcher: mac }
+          - { runner: macos-15-intel, artifact: NB-WMS-macos-x64, exe: NB-WMS, launcher: mac }
+          - { runner: ubuntu-latest, artifact: NB-WMS-linux-x64, exe: NB-WMS, launcher: linux }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm -w @nbwms/web run build
+      - run: npm -w @nbwms/desktop run build-sea
+      - name: Smoke test
+        shell: bash
+        run: node apps/desktop/scripts/smoke.mjs "apps/desktop/dist/${{ matrix.exe }}"
+      - name: Stage the artifact
+        shell: bash
+        run: |
+          mkdir stage
+          cp "apps/desktop/dist/${{ matrix.exe }}" stage/
+          if [ "${{ matrix.launcher }}" = mac ]; then cp "apps/desktop/launchers/Avvia NB-WMS.command" stage/; fi
+          if [ "${{ matrix.launcher }}" = linux ]; then cp apps/desktop/launchers/avvia.sh stage/; fi
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.artifact }}
+          path: stage/
+          if-no-files-found: error
+          retention-days: 30

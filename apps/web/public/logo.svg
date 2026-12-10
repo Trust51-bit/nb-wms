@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NB WMS">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f6df6"/>
+      <stop offset="1" stop-color="#1b3fa8"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#g)"/>
+  <path d="M32 11 14 20.5v23L32 53l18-9.5v-23L32 11Zm0 5.2 11.6 6.1L32 28.4l-11.6-6.1L32 16.2ZM18.5 25.9l11.2 5.9v14.6l-11.2-5.9V25.9Zm27 0v14.6l-11.2 5.9V31.8l11.2-5.9Z" fill="#fff"/>
+</svg>

@@ -113,6 +113,9 @@ class NodeSqliteDriver implements Driver {
   }
 
   async rollbackTransaction(connection: DatabaseConnection): Promise<void> {
+    // SQLITE_FULL, I/O errors and the like make SQLite roll back by itself. A second ROLLBACK
+    // would fail with "no transaction is active" and hide the error that really happened.
+    if (!this.#db.isTransaction) return;
     await connection.executeQuery(Compiled.raw('rollback'));
   }
 

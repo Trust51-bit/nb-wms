@@ -8,6 +8,7 @@
     { "path": "packages/mcp" },
     { "path": "apps/server" },
     { "path": "apps/web" },
+    { "path": "apps/web/e2e" },
     { "path": "apps/desktop" }
   ]
 }

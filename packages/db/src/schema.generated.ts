@@ -146,6 +146,15 @@ export interface CODICE_ARTICOLO {
   attivo: Generated<number>;
 }
 
+export interface COMANDO_ESEGUITO {
+  chiave_idempotenza: string | null;
+  comando: string;
+  impronta_input: string;
+  esito: string;
+  id_utente: number;
+  creato_il: Generated<string>;
+}
+
 export interface CONNETTORE {
   codice: string | null;
   tipo: string;
@@ -373,6 +382,10 @@ export interface OUTBOX_EVENTO {
   tentativi: Generated<number>;
   prossimo_tentativo: string | null;
   creato_il: Generated<string>;
+  destinazione: Generated<string>;
+  ultimo_errore: string | null;
+  inviato_il: string | null;
+  primo_fallimento_il: string | null;
 }
 
 export interface PARAMETRO_RIORDINO {
@@ -539,6 +552,15 @@ export interface SEDE {
   nome: string;
   tipo: string;
   indirizzo: string | null;
+}
+
+export interface SESSIONE {
+  id_sessione: Generated<number>;
+  hash_token: string;
+  id_utente: number;
+  creato_il: Generated<string>;
+  scade_il: string;
+  revocato_il: string | null;
 }
 
 export interface SESSIONE_INVENTARIO {
@@ -741,6 +763,7 @@ export interface DB {
   CARICO_INGRESSO: CARICO_INGRESSO;
   CLIENTE: CLIENTE;
   CODICE_ARTICOLO: CODICE_ARTICOLO;
+  COMANDO_ESEGUITO: COMANDO_ESEGUITO;
   CONNETTORE: CONNETTORE;
   CORRIERE: CORRIERE;
   DDT_USCITA: DDT_USCITA;
@@ -773,6 +796,7 @@ export interface DB {
   RUOLO: RUOLO;
   SALDO_STOCK: SALDO_STOCK;
   SEDE: SEDE;
+  SESSIONE: SESSIONE;
   SESSIONE_INVENTARIO: SESSIONE_INVENTARIO;
   SPEDIZIONE_USCITA: SPEDIZIONE_USCITA;
   STAMPANTE_ETICHETTE: STAMPANTE_ETICHETTE;

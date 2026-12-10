@@ -7,3 +7,6 @@ coverage/
 *.db
 .DS_Store
 *.tsbuildinfo
+.tsbuild/
+test-results/
+playwright-report/

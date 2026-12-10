@@ -40,6 +40,22 @@ Origine: demo CRM, ridotta a ciò che usa il magazzino. Le chiavi primarie coinc
 | FK aggiunte con `ALTER TABLE` | FK dichiarate nella tabella | SQLite controlla le FK alla scrittura |
 | `ENGINE`, `CHARSET`, `COMMENT` | rimossi | collation `BINARY` predefinita, coerente con C-27 |
 
+## Tipi del comando `UpsertMasterData` (CRM → WMS)
+
+Il CRM invia `{ tipo, id, dati }` con il proprio id: inserimento se l'id manca, altrimenti aggiornamento (mai cancellazione: si disattiva con `attivo`/`stato`). Le righe d'ordine sono sostituite in blocco.
+
+| Tipo API | Tabella(e) | Note |
+|---|---|---|
+| `sedi` | `SEDE` | |
+| `articoli` | `ARTICOLO` (+ `ARTICOLO_WMS` se c'è `dati.wms`) | `codice` ed `ean` normalizzati (C-27) |
+| `fornitori` | `FORNITORE` | |
+| `clienti` | `CLIENTE` | |
+| `corrieri` | `CORRIERE` | `codice` normalizzato |
+| `ordini-clienti` | `ORDINE_CLIENTE` + `RIGA_ORDINE` (`dati.righe[]`) | riga protetta da riserve attive: `RIGHE_IN_USO` |
+| `ordini-fornitori` | `ORDINE_FORNITORE` + `RIGA_ORDINE_FORNITORE` (`dati.righe[]`) | |
+
+Un riferimento a un record non ancora inviato dà `RIFERIMENTO_MANCANTE`.
+
 ## Modello v3 (migrazioni `0002`–`0008`)
 
 Origine: `db/schema_wms_unificato_v3.sql`, tradotto una sola volta con le regole sopra (script di traduzione usato in M0, non conservato: da qui in avanti la fonte sono le migrazioni). Nomi di tabelle, colonne, indici e vincoli sono quelli della v3.
