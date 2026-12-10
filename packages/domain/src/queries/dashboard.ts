@@ -5,6 +5,8 @@ import { type Kysely, sql } from 'kysely';
 // the giacenze list (the open-anomaly states mirror queries/anomalies.ts).
 
 const RECENT_MOVEMENTS = 10;
+/** The home screen shows only the worst uncovered pairs; the total tells how many exist. */
+const UNCOVERED_LIMIT = 20;
 const OPEN_ANOMALY_STATES = ['aperta', 'in_verifica'] as const;
 
 export async function dashboardOf(db: Kysely<DB>) {
@@ -46,9 +48,16 @@ export async function dashboardOf(db: Kysely<DB>) {
     .innerJoin('ARTICOLO as a', 'a.id_articolo', 'v.id_articolo')
     .select(['a.id_articolo', 'a.codice', 'a.descrizione', 'v.id_sede', 'v.libera'])
     .where('v.libera', '<', 0)
+    .orderBy('v.libera')
     .orderBy('a.id_articolo')
     .orderBy('v.id_sede')
+    .limit(UNCOVERED_LIMIT)
     .execute();
+  const uncovered = await db
+    .selectFrom('V_DISPONIBILITA')
+    .select(sql<number>`COUNT(*)`.as('totale'))
+    .where('libera', '<', 0)
+    .executeTakeFirstOrThrow();
   return {
     articoli_a_stock: stock.articoli,
     pezzi_disponibili: stock.disponibili,
@@ -60,6 +69,7 @@ export async function dashboardOf(db: Kysely<DB>) {
     avvisi_crm_in_errore: outbox.in_errore,
     ultimi_movimenti,
     riserve_scoperte,
+    riserve_scoperte_totale: uncovered.totale,
   };
 }
 

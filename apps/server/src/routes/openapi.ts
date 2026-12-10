@@ -115,7 +115,11 @@ const objectOperation = (summary: string, extra: Operation = {}): Operation => (
 function interfacePaths(): Record<string, Operation> {
   const idPath = [pathParameter('id', { type: 'integer', exclusiveMinimum: 0 })];
   return {
-    '/api/v1/cruscotto': { get: objectOperation('Numeri della home e riserve scoperte') },
+    '/api/v1/cruscotto': {
+      get: objectOperation(
+        'Numeri della home; riserve scoperte: le 20 peggiori, con riserve_scoperte_totale',
+      ),
+    },
     '/api/v1/anagrafiche/sedi': { get: pagedOperation('Elenco sedi', sitesQuery) },
     '/api/v1/anagrafiche/articoli': {
       get: pagedOperation('Elenco articoli (cerca per codice o descrizione)', searchableQuery),

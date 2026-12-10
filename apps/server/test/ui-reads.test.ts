@@ -95,6 +95,39 @@ describe('dashboard', () => {
   });
 });
 
+describe('dashboard uncovered reservations cap', () => {
+  it('riserve_scoperte is capped at 20, most negative first, with the real total', async () => {
+    const pairs = 25;
+    for (let i = 1; i <= pairs; i += 1) {
+      const article = await ctx.db
+        .insertInto('ARTICOLO')
+        .values({ codice: `SC-${i}`, descrizione: `Scoperto ${i}`, serializzato: 0 })
+        .returning('id_articolo')
+        .executeTakeFirstOrThrow();
+      await ctx.db
+        .insertInto('ARTICOLO_WMS')
+        .values({ id_articolo: article.id_articolo, gestione: 'quantita' })
+        .execute();
+      await seedStock(ctx.db, article.id_articolo, ctx.shelfA, 1);
+      // libera = 1 - (1 + i) = -i: the higher i, the more negative
+      await ctx.db
+        .insertInto('RISERVA')
+        .values({
+          id_articolo: article.id_articolo,
+          id_sede: ctx.siteId,
+          quantita: 1 + i,
+          creato_da: 1,
+        })
+        .execute();
+    }
+    const d = (await get('/api/v1/cruscotto')).json().dati;
+    expect(d.riserve_scoperte_totale).toBe(pairs);
+    expect(d.riserve_scoperte).toHaveLength(20);
+    const libere = d.riserve_scoperte.map((r: { libera: number }) => r.libera);
+    expect(libere).toEqual(Array.from({ length: 20 }, (_, k) => -(pairs - k)));
+  });
+});
+
 describe('master data reads', () => {
   it('master data lists paginate with cursor', async () => {
     for (let i = 1; i <= 5; i += 1) await addCustomer(i, `Cliente ${i}`);
