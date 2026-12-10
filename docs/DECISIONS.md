@@ -62,5 +62,9 @@ Formato: `ID · Stato · Tema · Domanda / decisione · Predefinito · Blocca`
 | `vitest` 4, `@vitest/coverage-v8` | sviluppo | test e copertura (CONTEXT §5.2) | MIT | solo sviluppo | `node:test` (meno strumenti per la copertura) |
 | `@biomejs/biome` 2 | sviluppo | lint e formattazione in un unico binario | MIT/Apache-2.0 | solo sviluppo | ESLint + Prettier (più pacchetti e configurazione) |
 | `@types/node` 26 | sviluppo | tipi di Node | MIT | solo sviluppo | — |
+| `react` 19.3, `react-dom` 19.3 | `@nbwms/web` (runtime) | interfaccia web a componenti (spec «Aspetto»); nessuna libreria grafica né router, solo CSS scritto a mano | MIT | 0,3 MB `react` + 7,8 MB `react-dom` installati; bundle di produzione 242 kB (76 kB gzip) con tutta l'app | Vue/Svelte (meno diffusi nel team), JavaScript senza framework (più codice di stato da mantenere) |
+| `vite` 8.4 | `@nbwms/web` (sviluppo) | build e server di sviluppo dell'interfaccia (proxy `/api`) | MIT | 2,6 MB installato, solo sviluppo (già presente per Vitest) | webpack (più configurazione), esbuild da solo (niente HMR né plugin React) |
+| `@vitejs/plugin-react` 6.3 | `@nbwms/web` (sviluppo) | trasformazione JSX e aggiornamento a caldo | MIT | 72 kB, solo sviluppo | Babel a mano (più lento, più configurazione) |
+| `@types/react` 19.3, `@types/react-dom` 19.3 | `@nbwms/web` (sviluppo) | tipi di React | MIT | solo sviluppo | — |
 
 Nessun addon nativo. `better-sqlite3` resta solo come fallback documentato, non installato.
