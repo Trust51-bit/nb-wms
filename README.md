@@ -34,9 +34,9 @@ Se compare un errore, la finestra resta aperta con il messaggio e la scritta "Pr
    - **"Chip Apple M…"** (per esempio Apple M2): usa la cartella `NB-WMS-macos-arm64`.
    - **"Processore Intel…"**: usa la cartella `NB-WMS-macos-x64`.
 
-Nota: la versione `arm64` (Apple Silicon) **non** funziona su un Mac Intel; su un Mac Intel usa sempre la cartella `x64`.
-La versione `x64` (Intel) invece funziona anche su un Mac Apple Silicon, tramite Rosetta (macOS la propone da solo la prima volta),
-quindi in caso di dubbio puoi provare quella.
+Nota: sul Mac con chip Apple usa **sempre** la cartella `NB-WMS-macos-arm64`; su un Mac Intel usa sempre la cartella `NB-WMS-macos-x64`.
+La versione `arm64` non funziona su un Mac Intel. La versione `x64` su un Mac Apple Silicon funziona solo se Rosetta è già installato
+(Terminale: `softwareupdate --install-rosetta --agree-to-license`); altrimenti compare "Bad CPU type in executable".
 
 Se il Mac dice che il file non si apre con il doppio clic, usa `Avvia NB-WMS.command` nella stessa cartella.
 Se compare "permesso negato", apri il Terminale, scrivi `chmod +x ` (con lo spazio finale), trascina nella finestra i file
@@ -46,16 +46,18 @@ Se compare "permesso negato", apri il Terminale, scrivi `chmod +x ` (con lo spaz
 
 Il programma non ha una firma a pagamento di Apple, quindi alla prima apertura macOS mostra un avviso. Si supera **una volta sola**.
 
-**Metodo A (clic destro)**
-1. Clic destro (o Ctrl + clic) su `NB-WMS` o su `Avvia NB-WMS.command`.
-2. Scegli **Apri**.
-3. Nella finestra di avviso clicca di nuovo **Apri**.
+**Su macOS 15 (Sequoia) e successivi usa il Metodo B**: il clic destro → Apri non basta più per programmi non firmati.
 
-**Metodo B (Impostazioni di Sistema)**
+**Metodo B (Impostazioni di Sistema, macOS 15 e successivi)**
 1. Prova ad aprire il file con un doppio clic: compare l'avviso. Clicca **Fine** (o **OK**).
 2. Apri **Impostazioni di Sistema → Privacy e sicurezza**.
 3. Scorri fino alla sezione **Sicurezza**: vedrai "NB-WMS è stato bloccato…". Clicca **Apri comunque**.
 4. Inserisci la password del Mac (o Touch ID) e conferma con **Apri**.
+
+**Metodo A (clic destro, solo macOS 14 e precedenti)**
+1. Clic destro (o Ctrl + clic) su `NB-WMS` o su `Avvia NB-WMS.command`.
+2. Scegli **Apri**.
+3. Nella finestra di avviso clicca di nuovo **Apri**.
 
 Se hai scaricato la cartella da Internet e vedi "app danneggiata", apri il Terminale e scrivi
 `xattr -cr ` (con lo spazio finale), trascina la cartella `eseguibili` nella finestra e premi Invio.
@@ -108,7 +110,7 @@ Se un eseguibile non parte, si possono usare le cartelle dei sorgenti con Node.j
 Scarica Node.js da <https://nodejs.org> (versione **26.15 o successiva**) e installalo. Poi, nella cartella principale del progetto (quella con questo README):
 
 - **Windows:** doppio clic su `scripts\avvia.bat`
-- **Mac:** doppio clic su `scripts/avvia.command`
+- **Mac:** doppio clic su `scripts/avvia.command` (anche questo mostra l'avviso di macOS: vedi la sezione 3)
 - **Linux:** `./scripts/avvia.sh`
 
 Al primo avvio installano le dipendenze (`npm ci`, serve Internet, qualche minuto) e costruiscono l'interfaccia se manca; poi avviano la demo.

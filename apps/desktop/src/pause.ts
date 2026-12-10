@@ -27,3 +27,18 @@ export function readEnterFrom(stdin: NodeJS.ReadStream): Promise<void> {
     stdin.resume();
   });
 }
+
+/**
+ * The replacement for process.exit: a failing exit waits for Enter first (only when a person is
+ * at the terminal); otherwise it exits synchronously, exactly like process.exit.
+ */
+export function makeExit(
+  io: PauseIo,
+  realExit: (code?: number) => never,
+): (code?: number) => never {
+  return (code) => {
+    if (code === undefined || code === 0 || !io.interactive) return realExit(code);
+    void pauseBeforeClosing(io).then(() => realExit(code));
+    return undefined as never;
+  };
+}

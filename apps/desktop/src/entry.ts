@@ -1,5 +1,5 @@
 import { main } from '@nbwms/server';
-import { type PauseIo, pauseBeforeClosing, readEnterFrom } from './pause.js';
+import { makeExit, type PauseIo, pauseBeforeClosing, readEnterFrom } from './pause.js';
 
 // Entry point of the single executable (bundled to CommonJS by scripts/build-sea.mjs).
 // It is `nbwms demo` plus the arguments given on the command line, with one addition for
@@ -13,21 +13,16 @@ const pauseIo: PauseIo = {
 
 // A failing shutdown (for example a lost database) ends with process.exit(code): pause first.
 const realExit = process.exit.bind(process);
-process.exit = ((code?: number) => {
-  if (code === undefined || code === 0) return realExit(code);
-  void pauseBeforeClosing(pauseIo).then(() => realExit(code));
-  return undefined as never;
-}) as typeof process.exit;
+process.exit = makeExit(pauseIo, realExit) as typeof process.exit;
 
 function fail(message: string): void {
   console.error(message);
   void pauseBeforeClosing(pauseIo).then(() => realExit(1));
 }
 
-// The server keeps the event loop alive; when it empties, the run is over (an error, or an
-// instance that was already running) and the messages must stay on screen.
+// The server keeps the event loop alive; when it empties, the run is over (normally an error) and the messages must stay on screen.
 process.once('beforeExit', () => {
-  void pauseBeforeClosing(pauseIo);
+  if ((process.exitCode ?? 0) !== 0) void pauseBeforeClosing(pauseIo);
 });
 
 process.on('uncaughtException', (error) => fail(`Errore imprevisto: ${error.message}`));
