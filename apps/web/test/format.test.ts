@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime, formatQty, localDayEndIso, localDayStartIso } from '../src/format.js';
+import {
+  formatDate,
+  formatDateTime,
+  formatQty,
+  localDayEndIso,
+  localDayStartIso,
+} from '../src/format.js';
 
 describe('format', () => {
   it('formatQty uses it-IT', () => {
@@ -39,5 +45,12 @@ describe('local day bounds', () => {
     expect(localDayStartIso('')).toBeNull();
     expect(localDayStartIso('2026-02-30')).toBeNull();
     expect(localDayEndIso('10/03/2026')).toBeNull();
+  });
+});
+
+describe('formatDate', () => {
+  it('shows a date-only value without a time-zone shift', () => {
+    expect(formatDate('2026-12-12')).toBe('12/12/2026');
+    expect(formatDate('non-una-data')).toBe('non-una-data');
   });
 });

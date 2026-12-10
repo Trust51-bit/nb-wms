@@ -18,4 +18,11 @@ describe('router', () => {
     expect(parseRoute('#/boh')).toEqual({ name: 'non-trovata', params: {} });
     expect(parseRoute('#/anagrafiche')).toEqual({ name: 'non-trovata', params: {} });
   });
+
+  it('survives a malformed percent escape', () => {
+    expect(parseRoute('#/anagrafiche/%E0%A4%A')).toEqual({
+      name: 'anagrafiche',
+      params: { tipo: '%E0%A4%A' },
+    });
+  });
 });

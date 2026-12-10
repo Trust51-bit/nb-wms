@@ -973,3 +973,182 @@ dialog::backdrop {
 .pick-item:focus-visible {
   background: var(--primary-soft);
 }
+
+/* ---------- Pickers inside toolbars ---------- */
+.field-pop {
+  position: relative;
+}
+.field-pop .pick-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  min-width: 260px;
+  margin-top: 4px;
+}
+.toolbar > .field-pop {
+  flex: 1 1 240px;
+  min-width: 240px;
+}
+
+/* ---------- Tabs, sections, previews ---------- */
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: var(--s2);
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  padding: 8px var(--s2);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font-weight: 500;
+  text-decoration: none;
+}
+.tab:hover {
+  color: var(--text);
+}
+.tab[aria-current="page"] {
+  border-bottom-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+.badge-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.table tbody tr.row-muted td {
+  color: var(--text-muted);
+}
+.table tbody tr.row-bad td {
+  background: var(--danger-bg);
+}
+.wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.system-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+.section-card {
+  padding: var(--s2) var(--s3) var(--s3);
+}
+.section-card .card-head {
+  margin: calc(var(--s2) * -1) calc(var(--s3) * -1) var(--s2);
+  padding-left: var(--s3);
+  padding-right: var(--s3);
+}
+.section-card .recap {
+  margin-top: var(--s1);
+}
+.section-text {
+  margin: var(--s1) 0 var(--s2);
+  color: var(--text-muted);
+}
+.fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--s1);
+}
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.preview-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.preview-total {
+  font-weight: 600;
+}
+.preview .table-wrap {
+  max-height: 260px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.code-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.csv-problems {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--s1);
+  max-height: 260px;
+  overflow-y: auto;
+}
+.check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s1);
+  cursor: pointer;
+}
+.check-item input,
+.checkbox {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  accent-color: var(--primary);
+}
+.checkbox {
+  margin-top: 0;
+}
+dialog.side-panel.side-panel-wide {
+  width: min(720px, 100vw);
+}
+.dialog-wide {
+  width: min(560px, calc(100vw - 32px));
+}
+.dialog-wide .alert {
+  margin: var(--s1) 0 var(--s2);
+}
+.copy-row {
+  display: flex;
+  gap: var(--s1);
+}
+.copy-row .input {
+  flex: 1;
+  min-width: 0;
+}
+.dialog-wide .dialog-actions {
+  margin-top: var(--s2);
+}
+@media (max-width: 1100px) {
+  .system-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

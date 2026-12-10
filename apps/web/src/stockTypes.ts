@@ -69,3 +69,35 @@ export const STATE_TONE = {
   disponibile: 'disponibile',
   bloccato: 'bloccato',
 } as const;
+
+export type UbicazioneRow = {
+  id_ubicazione: number;
+  id_sede: number;
+  codice: string;
+  descrizione: string;
+  tipo: string;
+  zona: string | null;
+  corsia: string | null;
+  scaffale: string | null;
+  livello: string | null;
+  posizione: string | null;
+  attiva: number;
+  bloccata: number;
+  sede_nome: string;
+  articoli_in_giacenza: number;
+};
+
+export type RiservaRow = {
+  id_riserva: number;
+  id_articolo: number;
+  id_sede: number;
+  id_ordine_cliente: number | null;
+  quantita: number;
+  stato: string;
+  creato_il: string;
+  chiuso_il: string | null;
+  articolo_codice: string;
+  articolo_descrizione: string;
+  sede_nome: string;
+  ordine_codice: string | null;
+};

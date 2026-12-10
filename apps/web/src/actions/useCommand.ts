@@ -64,7 +64,7 @@ export type CommandState = {
  * Runs a server command from a panel. Mount it with the panel's content so every opening gets a
  * fresh idempotency key. On success: toast, then `onDone` (close the panel, reload the list).
  */
-export function useCommand(nome: string, onDone: () => void): CommandState {
+export function useCommand(nome: string, onDone: (result: unknown) => void): CommandState {
   const toast = useToast();
   const runner = useMemo(() => createCommandRunner(nome), [nome]);
   const [pending, setPending] = useState(false);
@@ -94,7 +94,7 @@ export function useCommand(nome: string, onDone: () => void): CommandState {
       const outcome = await runner.submit(body);
       if (outcome.ok) {
         toast(testi.azioni.registrata, 'successo');
-        done.current();
+        done.current(outcome.result);
         return true;
       }
       busy.current = false;

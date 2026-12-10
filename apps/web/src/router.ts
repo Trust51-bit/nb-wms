@@ -26,6 +26,15 @@ const SIMPLE: Readonly<Record<string, RouteName>> = {
   sistema: 'sistema',
 };
 
+/** decodeURIComponent throws on a stray `%`; an unreadable segment simply matches nothing. */
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '').split('?')[0] ?? '';
   const parts = path.split('/').filter((part) => part !== '');
@@ -33,7 +42,7 @@ export function parseRoute(hash: string): Route {
   if (first === undefined) return { name: 'cruscotto', params: {} };
   if (rest.length > 0) return { name: 'non-trovata', params: {} };
   if (first === 'anagrafiche' && second !== undefined) {
-    return { name: 'anagrafiche', params: { tipo: decodeURIComponent(second) } };
+    return { name: 'anagrafiche', params: { tipo: safeDecode(second) } };
   }
   const simple = SIMPLE[first];
   if (simple !== undefined && second === undefined) return { name: simple, params: {} };

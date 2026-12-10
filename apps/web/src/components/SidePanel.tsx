@@ -7,12 +7,15 @@ export function SidePanel({
   title,
   onClose,
   footer,
+  wide = false,
   children,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   footer?: ReactNode;
+  /** A wider drawer for panels with tables. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -37,7 +40,7 @@ export function SidePanel({
   return (
     <dialog
       ref={ref}
-      className="side-panel"
+      className={wide ? 'side-panel side-panel-wide' : 'side-panel'}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();

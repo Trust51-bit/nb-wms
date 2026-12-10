@@ -12,5 +12,5 @@
     "types": ["vite/client"]
   },
   "include": ["src", "test", "vite.config.ts"],
-  "references": [{ "path": "../../packages/shared" }]
+  "references": [{ "path": "../../packages/shared" }, { "path": "../../packages/domain" }]
 }

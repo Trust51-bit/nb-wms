@@ -172,7 +172,13 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       return envelope.dati as T;
     },
 
-    async send<T>(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
+    /** `silent401: false` makes an expired session end at the login screen (token screens). */
+    async send<T>(
+      method: 'POST' | 'DELETE',
+      path: string,
+      body?: unknown,
+      options: { silent401?: boolean } = { silent401: true },
+    ): Promise<T> {
       const envelope = await request(
         path,
         {
@@ -180,7 +186,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
           headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         },
-        { silent401: true },
+        options,
       );
       return envelope.dati as T;
     },

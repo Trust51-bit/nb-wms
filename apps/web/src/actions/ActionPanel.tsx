@@ -11,6 +11,7 @@ export function ActionPanel({
   intro,
   submitLabel = testi.azioni.invia,
   danger = false,
+  wide = false,
   pending,
   error,
   onSubmit,
@@ -21,6 +22,7 @@ export function ActionPanel({
   intro?: string;
   submitLabel?: string;
   danger?: boolean;
+  wide?: boolean;
   pending: boolean;
   error: string | null;
   onSubmit: () => void;
@@ -35,6 +37,7 @@ export function ActionPanel({
   return (
     <SidePanel
       open
+      wide={wide}
       title={title}
       onClose={pending ? () => {} : onClose}
       footer={
