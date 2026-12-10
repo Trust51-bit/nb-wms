@@ -91,7 +91,7 @@ async function describeOrders(trx: Transaction<DB>, idOrdini: readonly number[])
     .where('id_ordine', 'in', idOrdini)
     .orderBy('id_ordine')
     .execute();
-  return rows.map((row) => `${row.codice} (id ${row.id_ordine})`).join(', ');
+  return rows.map((row) => row.codice).join(', ');
 }
 
 function qty(n: number): string {

@@ -19,13 +19,18 @@ export async function listAnomalies(
 }
 
 function rows(db: Kysely<DB>, f: AnomalyFilters) {
-  let query = db.selectFrom('ANOMALIA').selectAll();
-  if (f.stato === 'aperta') query = query.where('stato', 'in', OPEN_STATES);
-  if (f.stato === 'chiusa') query = query.where('stato', 'not in', OPEN_STATES);
-  if (f.tipo !== undefined) query = query.where('tipo', '=', f.tipo);
-  if (f.dopoId !== undefined) query = query.where('id_anomalia', '>', f.dopoId);
+  let query = db
+    .selectFrom('ANOMALIA as an')
+    .leftJoin('TIPO_ANOMALIA as t', 't.codice', 'an.tipo')
+    .leftJoin('SEDE as sd', 'sd.id_sede', 'an.id_sede')
+    .selectAll('an')
+    .select(['t.descrizione as tipo_descrizione', 'sd.nome as sede_nome']);
+  if (f.stato === 'aperta') query = query.where('an.stato', 'in', OPEN_STATES);
+  if (f.stato === 'chiusa') query = query.where('an.stato', 'not in', OPEN_STATES);
+  if (f.tipo !== undefined) query = query.where('an.tipo', '=', f.tipo);
+  if (f.dopoId !== undefined) query = query.where('an.id_anomalia', '>', f.dopoId);
   return query
-    .orderBy('id_anomalia')
+    .orderBy('an.id_anomalia')
     .limit(f.limite + 1)
     .execute();
 }

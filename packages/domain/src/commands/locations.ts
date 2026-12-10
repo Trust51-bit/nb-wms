@@ -2,6 +2,7 @@ import type { DB } from '@nbwms/db';
 import {
   createLocationSchema,
   DomainError,
+  type GenerateLocationsInput,
   generateLocationsSchema,
   importLocationsCsvSchema,
   MAX_LOCATION_CODE_LENGTH,
@@ -232,16 +233,61 @@ const unique = (values: readonly string[], field: string) => [
   ...new Set(values.map((v) => toCode(v, field))),
 ];
 
+type GenerationParts = {
+  zona: string;
+  corsie: string[];
+  scaffali: string[];
+  livelli: string[];
+  posizioni: string[];
+};
+
+type GeneratedLocation = {
+  codice: string;
+  zona: string;
+  corsia: string;
+  scaffale: string;
+  livello: string;
+  posizione: string;
+};
+
+function generationParts(input: GenerateLocationsInput): GenerationParts {
+  return {
+    zona: toCode(input.zona, 'zona'),
+    corsie: unique(input.corsie, 'corsie'),
+    scaffali: shelfRange(input.scaffali.da, input.scaffali.a),
+    livelli: unique(input.livelli, 'livelli'),
+    posizioni: unique(input.posizioni, 'posizioni'),
+  };
+}
+
+function expand(parts: GenerationParts): GeneratedLocation[] {
+  const out: GeneratedLocation[] = [];
+  for (const corsia of parts.corsie) {
+    for (const scaffale of parts.scaffali) {
+      for (const livello of parts.livelli) {
+        for (const posizione of parts.posizioni) {
+          const { zona } = parts;
+          const codice = [zona, corsia, scaffale, livello, posizione].join('-');
+          out.push({ codice, zona, corsia, scaffale, livello, posizione });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** The codes `GenerateLocations` would create, in order (the interface previews against this). */
+export function generatedLocationCodes(input: GenerateLocationsInput): string[] {
+  return expand(generationParts(input)).map((l) => l.codice);
+}
+
 export const GenerateLocations = defineCommand({
   name: 'GenerateLocations',
   schema: generateLocationsSchema,
   run: async (trx, input) => {
     await assertSiteExists(trx, input.id_sede);
-    const zona = toCode(input.zona, 'zona');
-    const corsie = unique(input.corsie, 'corsie');
-    const livelli = unique(input.livelli, 'livelli');
-    const posizioni = unique(input.posizioni, 'posizioni');
-    const scaffali = shelfRange(input.scaffali.da, input.scaffali.a);
+    const parts = generationParts(input);
+    const { zona, corsie, scaffali, livelli, posizioni } = parts;
     const total = corsie.length * scaffali.length * livelli.length * posizioni.length;
     if (total > MAX_LOCATIONS_PER_CALL) {
       throw new DomainError(
@@ -251,27 +297,12 @@ export const GenerateLocations = defineCommand({
       );
     }
     checkCodeLengths(zona, corsie, livelli, posizioni);
-    const candidates: NewLocation[] = [];
-    for (const corsia of corsie) {
-      for (const scaffale of scaffali) {
-        for (const livello of livelli) {
-          for (const posizione of posizioni) {
-            const codice = [zona, corsia, scaffale, livello, posizione].join('-');
-            candidates.push({
-              id_sede: input.id_sede,
-              codice,
-              descrizione: codice,
-              tipo: input.tipo,
-              zona,
-              corsia,
-              scaffale,
-              livello,
-              posizione,
-            });
-          }
-        }
-      }
-    }
+    const candidates: NewLocation[] = expand(parts).map((l) => ({
+      id_sede: input.id_sede,
+      ...l,
+      descrizione: l.codice,
+      tipo: input.tipo,
+    }));
     const existing = await existingCodes(
       trx,
       input.id_sede,

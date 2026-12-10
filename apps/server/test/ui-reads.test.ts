@@ -531,3 +531,72 @@ describe('movimenti stornato_da and disponibilita cerca', () => {
     expect(found[0].articolo_codice).toBe('DADI-M4');
   });
 });
+
+describe('codes and names on the location and reservation lists', () => {
+  it('ubicazioni carry the site name and the number of articles held', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 10);
+    await seedStock(ctx.db, ctx.otherArticleId, ctx.shelfA, 4);
+    const rows = (await get(`/api/v1/ubicazioni?id_sede=${ctx.siteId}`)).json().dati;
+    const full = rows.find((u: { id_ubicazione: number }) => u.id_ubicazione === ctx.shelfA);
+    const empty = rows.find((u: { id_ubicazione: number }) => u.id_ubicazione === ctx.shelfB);
+    expect(full).toMatchObject({ sede_nome: 'Centrale', articoli_in_giacenza: 2 });
+    expect(empty).toMatchObject({ sede_nome: 'Centrale', articoli_in_giacenza: 0 });
+  });
+
+  it('riserve carry article code, description, site name and order code', async () => {
+    await ctx.db
+      .insertInto('CLIENTE')
+      .values({ id_cliente: 77, tipo: 'azienda', ragione_sociale: 'Rossi Srl' })
+      .execute();
+    const order = await ctx.db
+      .insertInto('ORDINE_CLIENTE')
+      .values({ codice: 'ORD-2026-0007', id_cliente: 77, id_sede_lavoro: ctx.siteId })
+      .returning('id_ordine')
+      .executeTakeFirstOrThrow();
+    await ctx.db
+      .insertInto('RISERVA')
+      .values([
+        {
+          id_articolo: ctx.articleId,
+          id_sede: ctx.siteId,
+          quantita: 2,
+          id_ordine_cliente: order.id_ordine,
+          creato_da: 1,
+        },
+        { id_articolo: ctx.articleId, id_sede: ctx.siteId, quantita: 1, creato_da: 1 },
+      ])
+      .execute();
+    const rows = (await get('/api/v1/riserve')).json().dati;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      articolo_codice: 'VITI-M4',
+      articolo_descrizione: 'VITI-M4',
+      sede_nome: 'Centrale',
+      ordine_codice: 'ORD-2026-0007',
+    });
+    expect(rows[1].ordine_codice).toBeNull();
+  });
+});
+
+describe('anomalie names', () => {
+  it('carry the readable type and the site name', async () => {
+    await ctx.db
+      .insertInto('ANOMALIA')
+      .values({
+        tipo: 'RISERVA_SCOPERTA',
+        contesto: 'stock',
+        id_sede: ctx.siteId,
+        descrizione: 'Prova',
+        id_utente: 1,
+      })
+      .execute();
+    const rows = (await get('/api/v1/anomalie')).json().dati.elementi;
+    expect(rows).toEqual([
+      expect.objectContaining({
+        tipo: 'RISERVA_SCOPERTA',
+        tipo_descrizione: 'Riserva non coperta dalla quantità disponibile',
+        sede_nome: 'Centrale',
+      }),
+    ]);
+  });
+});

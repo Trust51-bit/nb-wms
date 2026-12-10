@@ -452,7 +452,7 @@ describe('stock commands', () => {
 
     it('C-29 blocking reserved stock succeeds and opens RISERVA_SCOPERTA with the order', async () => {
       await seedBulk(5);
-      const idOrdine = await reserveForOrder(4);
+      await reserveForOrder(4);
 
       await run(fx, fx.actor, BlockStock, blockInput(3));
 
@@ -463,7 +463,9 @@ describe('stock commands', () => {
       expect(opened[0]?.descrizione).toContain('VITI-M4');
       expect(opened[0]?.descrizione).toContain('Centrale');
       expect(opened[0]?.descrizione).toContain('scoperta 2');
-      expect(opened[0]?.descrizione).toContain(`ORD-0001 (id ${idOrdine})`);
+      expect(opened[0]?.descrizione).toContain('ORD-0001');
+      // order codes only: the interface shows this text, so no raw database ids
+      expect(opened[0]?.descrizione).not.toMatch(/\bid\s*\d/);
       const riserve = await fx.db.selectFrom('RISERVA').select(['stato', 'quantita']).execute();
       expect(riserve).toEqual([{ stato: 'attiva', quantita: 4 }]);
     });

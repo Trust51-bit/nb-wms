@@ -4,6 +4,7 @@ export {
   CreateLocation,
   GenerateLocations,
   type GenerateLocationsResult,
+  generatedLocationCodes,
   ImportLocationsCsv,
   type ImportLocationsResult,
   UpdateLocation,

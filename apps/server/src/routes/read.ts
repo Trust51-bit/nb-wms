@@ -234,12 +234,24 @@ function endBound(value: string): ['m.registrato_il', '<' | '<=', string] {
 }
 
 async function listLocations(db: Db, q: z.infer<typeof locationsQuery>) {
-  let query = db.selectFrom('UBICAZIONE').selectAll();
-  if (q.id_sede !== undefined) query = query.where('id_sede', '=', q.id_sede);
-  if (q.tipo !== undefined) query = query.where('tipo', '=', q.tipo);
-  if (q.attiva !== undefined) query = query.where('attiva', '=', Number(q.attiva));
-  if (q.dopo_id !== undefined) query = query.where('id_ubicazione', '>', q.dopo_id);
-  return query.orderBy('id_ubicazione').limit(q.limite).execute();
+  let query = db
+    .selectFrom('UBICAZIONE as u')
+    .innerJoin('SEDE as sd', 'sd.id_sede', 'u.id_sede')
+    .selectAll('u')
+    .select('sd.nome as sede_nome')
+    .select((eb) =>
+      eb
+        .selectFrom('SALDO_STOCK as s')
+        .select((count) => count.fn.countAll<number>().as('n'))
+        .whereRef('s.id_ubicazione', '=', 'u.id_ubicazione')
+        .where('s.quantita', '!=', 0)
+        .as('articoli_in_giacenza'),
+    );
+  if (q.id_sede !== undefined) query = query.where('u.id_sede', '=', q.id_sede);
+  if (q.tipo !== undefined) query = query.where('u.tipo', '=', q.tipo);
+  if (q.attiva !== undefined) query = query.where('u.attiva', '=', Number(q.attiva));
+  if (q.dopo_id !== undefined) query = query.where('u.id_ubicazione', '>', q.dopo_id);
+  return query.orderBy('u.id_ubicazione').limit(q.limite).execute();
 }
 
 /** One location with its non-zero balances ("scheda ubicazione"). */
@@ -262,15 +274,22 @@ async function locationSheet(db: Db, idUbicazione: number) {
 }
 
 async function listReservations(db: Db, q: z.infer<typeof reservationsQuery>) {
-  let query = db.selectFrom('RISERVA').selectAll();
-  if (q.id_articolo !== undefined) query = query.where('id_articolo', '=', q.id_articolo);
-  if (q.id_sede !== undefined) query = query.where('id_sede', '=', q.id_sede);
+  let query = db
+    .selectFrom('RISERVA as r')
+    .innerJoin('ARTICOLO as a', 'a.id_articolo', 'r.id_articolo')
+    .innerJoin('SEDE as sd', 'sd.id_sede', 'r.id_sede')
+    .leftJoin('ORDINE_CLIENTE as o', 'o.id_ordine', 'r.id_ordine_cliente')
+    .selectAll('r')
+    .select(['a.codice as articolo_codice', 'a.descrizione as articolo_descrizione'])
+    .select(['sd.nome as sede_nome', 'o.codice as ordine_codice']);
+  if (q.id_articolo !== undefined) query = query.where('r.id_articolo', '=', q.id_articolo);
+  if (q.id_sede !== undefined) query = query.where('r.id_sede', '=', q.id_sede);
   if (q.id_ordine_cliente !== undefined) {
-    query = query.where('id_ordine_cliente', '=', q.id_ordine_cliente);
+    query = query.where('r.id_ordine_cliente', '=', q.id_ordine_cliente);
   }
-  if (q.stato !== undefined) query = query.where('stato', '=', q.stato);
-  if (q.dopo_id !== undefined) query = query.where('id_riserva', '>', q.dopo_id);
-  return query.orderBy('id_riserva').limit(q.limite).execute();
+  if (q.stato !== undefined) query = query.where('r.stato', '=', q.stato);
+  if (q.dopo_id !== undefined) query = query.where('r.id_riserva', '>', q.dopo_id);
+  return query.orderBy('r.id_riserva').limit(q.limite).execute();
 }
 
 /** A GET route that needs `wms:read`, validates its query and wraps the result. */

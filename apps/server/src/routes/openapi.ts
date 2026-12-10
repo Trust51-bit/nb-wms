@@ -130,7 +130,12 @@ function interfacePaths(): Record<string, Operation> {
     '/api/v1/anagrafiche/ordini/{id}': {
       get: objectOperation('Ordine cliente con le righe', { parameters: idPath }),
     },
-    '/api/v1/anomalie': { get: pagedOperation('Anomalie', anomaliesQuery) },
+    '/api/v1/anomalie': {
+      get: pagedOperation(
+        'Anomalie, con descrizione del tipo (tipo_descrizione) e nome sede (sede_nome)',
+        anomaliesQuery,
+      ),
+    },
     '/api/v1/unita': {
       get: pagedOperation(
         'Esemplari a seriale di un articolo (id_articolo obbligatorio)',
@@ -247,7 +252,12 @@ export function buildOpenApiDocument(): JsonSchema {
           movementsQuery,
         ),
       },
-      '/api/v1/ubicazioni': { get: readOperation('Ubicazioni', locationsQuery) },
+      '/api/v1/ubicazioni': {
+        get: readOperation(
+          'Ubicazioni con nome sede (sede_nome) e numero di articoli in giacenza (articoli_in_giacenza)',
+          locationsQuery,
+        ),
+      },
       '/api/v1/ubicazioni/{id}': {
         get: {
           summary: 'Scheda ubicazione con i saldi',
@@ -255,7 +265,12 @@ export function buildOpenApiDocument(): JsonSchema {
           responses: okResponse({ type: 'object' }),
         },
       },
-      '/api/v1/riserve': { get: readOperation('Riserve', reservationsQuery) },
+      '/api/v1/riserve': {
+        get: readOperation(
+          'Riserve con codice e descrizione articolo, nome sede e codice ordine (ordine_codice, null senza ordine)',
+          reservationsQuery,
+        ),
+      },
       ...interfacePaths(),
       ...commandPaths(),
       '/api/v1/anagrafiche/{tipo}/{id}': masterDataPath(),
