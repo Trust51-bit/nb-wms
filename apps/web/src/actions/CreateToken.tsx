@@ -31,11 +31,13 @@ function TokenReveal({ token, onClose }: { token: string; onClose: () => void })
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const resetTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     const element = dialog.current;
     if (element !== null && !element.open) element.showModal();
     return () => {
+      window.clearTimeout(resetTimer.current);
       if (element?.open) element.close();
     };
   }, []);
@@ -45,7 +47,8 @@ function TokenReveal({ token, onClose }: { token: string; onClose: () => void })
       if (navigator.clipboard === undefined) throw new Error('no clipboard');
       await navigator.clipboard.writeText(token);
       setState('copied');
-      window.setTimeout(() => setState('idle'), COPIED_MS);
+      window.clearTimeout(resetTimer.current);
+      resetTimer.current = window.setTimeout(() => setState('idle'), COPIED_MS);
     } catch {
       // No clipboard API (plain http, old browser) or permission refused: select the text.
       setState(selectAndCopy(field.current) ? 'copied' : 'manual');

@@ -111,14 +111,18 @@ export function Ubicazioni() {
           <h1 className="page-title">{t.titolo}</h1>
           <p className="page-sub">{t.sottotitolo}</p>
         </div>
-        {can(ruolo, 'CreateLocation') ? (
-          <div className="page-actions">
+        <div className="page-actions">
+          {can(ruolo, 'ImportLocationsCsv') ? (
             <button type="button" className="btn" onClick={() => setPanel({ kind: 'importa' })}>
               {t.importa}
             </button>
+          ) : null}
+          {can(ruolo, 'GenerateLocations') ? (
             <button type="button" className="btn" onClick={() => setPanel({ kind: 'genera' })}>
               {t.genera}
             </button>
+          ) : null}
+          {can(ruolo, 'CreateLocation') ? (
             <button
               type="button"
               className="btn btn-primary"
@@ -126,8 +130,8 @@ export function Ubicazioni() {
             >
               {t.nuova}
             </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
       <div className="toolbar">
         <ChoiceSelect

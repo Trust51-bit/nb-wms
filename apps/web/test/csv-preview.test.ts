@@ -120,6 +120,12 @@ describe('parseCsvPreview', () => {
     expect(result.righe.length).toBeLessThanOrEqual(10);
   });
 
+  it('flags a non-UTF-8 character even after the first 8 KB', () => {
+    const filler = Array.from({ length: 400 }, (_, i) => `L${i};d;stoccaggio;;;;;`).join('\n');
+    const result = parseCsvPreview(`${HEADER}\n${filler}\nCaff\uFFFD;d;stoccaggio;;;;;`);
+    expect(result.errori.some((e) => /UTF-8/.test(e.messaggio))).toBe(true);
+  });
+
   it('bounds one enormous line', () => {
     const result = parseCsvPreview(`${HEADER}\n${'x;'.repeat(MAX_CSV_BYTES / 2)}`);
     expect(result.errori).toHaveLength(1);

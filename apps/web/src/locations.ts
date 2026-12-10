@@ -200,7 +200,8 @@ const fileError = (messaggio: string): CsvPreview => ({
 export function parseCsvPreview(input: string): CsvPreview {
   const text = input.startsWith(BOM) ? input.slice(BOM.length) : input;
   const sample = text.slice(0, SNIFF_LENGTH);
-  if (BINARY.test(sample) || sample.includes('�')) {
+  // Binary data shows in the first bytes; a wrong encoding (Latin-1 accents) can be anywhere.
+  if (BINARY.test(sample) || text.includes('\uFFFD')) {
     return fileError('Il file non sembra un file di testo CSV in formato UTF-8.');
   }
   const expected = CSV_HEADER.join(SEPARATOR);

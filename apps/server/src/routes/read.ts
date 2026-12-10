@@ -242,7 +242,7 @@ async function listLocations(db: Db, q: z.infer<typeof locationsQuery>) {
     .select((eb) =>
       eb
         .selectFrom('SALDO_STOCK as s')
-        .select((count) => count.fn.countAll<number>().as('n'))
+        .select((count) => count.fn.count<number>('s.id_articolo').distinct().as('n'))
         .whereRef('s.id_ubicazione', '=', 'u.id_ubicazione')
         .where('s.quantita', '!=', 0)
         .as('articoli_in_giacenza'),

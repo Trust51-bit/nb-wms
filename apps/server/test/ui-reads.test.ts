@@ -543,6 +543,22 @@ describe('codes and names on the location and reservation lists', () => {
     expect(empty).toMatchObject({ sede_nome: 'Centrale', articoli_in_giacenza: 0 });
   });
 
+  it('counts an article held in two states of one location once', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 10);
+    await ctx.db
+      .insertInto('SALDO_STOCK')
+      .values({
+        id_articolo: ctx.articleId,
+        id_ubicazione: ctx.shelfA,
+        stato_stock: 'bloccato',
+        quantita: 2,
+      })
+      .execute();
+    const rows = (await get(`/api/v1/ubicazioni?id_sede=${ctx.siteId}`)).json().dati;
+    const full = rows.find((u: { id_ubicazione: number }) => u.id_ubicazione === ctx.shelfA);
+    expect(full.articoli_in_giacenza).toBe(1);
+  });
+
   it('riserve carry article code, description, site name and order code', async () => {
     await ctx.db
       .insertInto('CLIENTE')
