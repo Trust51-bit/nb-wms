@@ -38,15 +38,24 @@ export async function dashboardOf(db: Kysely<DB>) {
     .executeTakeFirstOrThrow();
   const outbox = await outboxCounts(db);
   const ultimi_movimenti = await db
-    .selectFrom('MOVIMENTO_STOCK')
-    .selectAll()
-    .orderBy('id_movimento', 'desc')
+    .selectFrom('MOVIMENTO_STOCK as m')
+    .innerJoin('ARTICOLO as a', 'a.id_articolo', 'm.id_articolo')
+    .innerJoin('SEDE as sd', 'sd.id_sede', 'm.id_sede')
+    .leftJoin('UBICAZIONE as ud', 'ud.id_ubicazione', 'm.id_ubicazione_da')
+    .leftJoin('UBICAZIONE as ua', 'ua.id_ubicazione', 'm.id_ubicazione_a')
+    .selectAll('m')
+    .select(['a.codice as articolo_codice', 'a.descrizione as articolo_descrizione'])
+    .select(['ud.codice as ubicazione_da_codice', 'ua.codice as ubicazione_a_codice'])
+    .select('sd.nome as sede_nome')
+    .orderBy('m.id_movimento', 'desc')
     .limit(RECENT_MOVEMENTS)
     .execute();
   const riserve_scoperte = await db
     .selectFrom('V_DISPONIBILITA as v')
     .innerJoin('ARTICOLO as a', 'a.id_articolo', 'v.id_articolo')
+    .innerJoin('SEDE as sd', 'sd.id_sede', 'v.id_sede')
     .select(['a.id_articolo', 'a.codice', 'a.descrizione', 'v.id_sede', 'v.libera'])
+    .select('sd.nome as sede_nome')
     .where('v.libera', '<', 0)
     .orderBy('v.libera')
     .orderBy('a.id_articolo')

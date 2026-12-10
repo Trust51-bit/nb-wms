@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from '../api.js';
-import { Badge, type BadgeTone } from '../components/Badge.js';
+import { Badge } from '../components/Badge.js';
 import { type Column, DataTable } from '../components/DataTable.js';
 import { EmptyState } from '../components/EmptyState.js';
 import { Spinner } from '../components/Spinner.js';
 import { StatCard } from '../components/StatCard.js';
 import { formatDateTime, formatQty } from '../format.js';
+import { type MovimentoRow, movementTone } from '../stockTypes.js';
 import { testi } from '../testi.js';
 
-type Movimento = {
-  id_movimento: number;
-  tipo: string;
-  id_articolo: number;
-  quantita: number;
-  id_ubicazione_da: number | null;
-  id_ubicazione_a: number | null;
-  registrato_il: string;
-};
+type Movimento = Pick<
+  MovimentoRow,
+  | 'id_movimento'
+  | 'tipo'
+  | 'quantita'
+  | 'registrato_il'
+  | 'articolo_codice'
+  | 'ubicazione_da_codice'
+  | 'ubicazione_a_codice'
+>;
 type RiservaScoperta = {
   id_articolo: number;
   codice: string;
   descrizione: string;
   id_sede: number;
+  sede_nome: string;
   libera: number;
 };
 type Cruscotto = {
@@ -40,13 +43,7 @@ type Cruscotto = {
 };
 
 const t = testi.cruscotto;
-const MOVEMENT_TONE: Readonly<Record<string, BadgeTone>> = {
-  INBOUND: 'entrata',
-  ADJUSTMENT_IN: 'entrata',
-  OUTBOUND: 'uscita',
-  ADJUSTMENT_OUT: 'uscita',
-};
-const place = (id: number | null) => (id === null ? '—' : `#${id}`);
+const place = (code: string | null) => code ?? '—';
 
 const MOVEMENT_COLUMNS: readonly Column<Movimento>[] = [
   {
@@ -58,17 +55,23 @@ const MOVEMENT_COLUMNS: readonly Column<Movimento>[] = [
     key: 'tipo',
     header: t.colTipo,
     render: (m) => (
-      <Badge tone={MOVEMENT_TONE[m.tipo] ?? 'neutro'}>
-        {testi.movimentiTipi[m.tipo] ?? m.tipo}
-      </Badge>
+      <Badge tone={movementTone(m.tipo)}>{testi.movimentiTipi[m.tipo] ?? m.tipo}</Badge>
     ),
   },
-  { key: 'art', header: t.colArticolo, render: (m) => `#${m.id_articolo}` },
+  {
+    key: 'art',
+    header: t.colArticolo,
+    render: (m) => <span className="mono">{m.articolo_codice}</span>,
+  },
   { key: 'qta', header: t.colQuantita, numeric: true, render: (m) => formatQty(m.quantita) },
   {
     key: 'percorso',
     header: t.colPercorso,
-    render: (m) => `${place(m.id_ubicazione_da)} → ${place(m.id_ubicazione_a)}`,
+    render: (m) => (
+      <span className="mono">
+        {place(m.ubicazione_da_codice)} → {place(m.ubicazione_a_codice)}
+      </span>
+    ),
   },
 ];
 
@@ -83,7 +86,7 @@ const UNCOVERED_COLUMNS: readonly Column<RiservaScoperta>[] = [
       </>
     ),
   },
-  { key: 'sede', header: t.colSede, render: (r) => `#${r.id_sede}` },
+  { key: 'sede', header: t.colSede, render: (r) => r.sede_nome },
   {
     key: 'libera',
     header: t.colLibera,

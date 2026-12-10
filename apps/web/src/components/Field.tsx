@@ -15,7 +15,7 @@ export function Field({
 }: {
   label: string;
   error?: string | undefined;
-  hint?: string;
+  hint?: string | undefined;
   children: (props: FieldControlProps) => ReactNode;
 }) {
   const id = useId();

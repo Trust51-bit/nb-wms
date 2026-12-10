@@ -1,0 +1,71 @@
+import { useState } from 'react';
+import { formatQty } from '../format.js';
+import type { GiacenzaRow } from '../stockTypes.js';
+import { testi } from '../testi.js';
+import { ActionPanel, Recap } from './ActionPanel.js';
+import { articleOf, fieldMessage, type PanelProps, type Problems } from './panelProps.js';
+import { ArticlePicker, UnitSelect } from './pickers.js';
+import { QuantityField } from './QuantityField.js';
+import { parseQuantity } from './quantity.js';
+import { useCommand } from './useCommand.js';
+
+const t = testi.azioni;
+
+export function ReleaseStock({ row, onClose, onDone }: PanelProps<GiacenzaRow>) {
+  const command = useCommand('release-stock', onDone);
+  const article = articleOf(row);
+  const serial = article.serializzato === 1;
+  const [unit, setUnit] = useState<number | null>(null);
+  const [quantity, setQuantity] = useState('');
+  const [problems, setProblems] = useState<Problems>({});
+
+  const submit = () => {
+    const found: Record<string, string> = {};
+    const qty = serial ? { ok: true as const, value: 1 } : parseQuantity(quantity);
+    if (!qty.ok) found.quantita = qty.message;
+    if (serial && unit === null) found.id_unita_prodotto = t.errori.esemplare;
+    setProblems(found);
+    if (!qty.ok || Object.keys(found).length > 0) return;
+    void command.submit({
+      id_articolo: row.id_articolo,
+      ...(serial && unit !== null ? { id_unita_prodotto: unit } : {}),
+      quantita: qty.value,
+      id_ubicazione: row.id_ubicazione,
+      stato_da: row.stato_stock,
+    });
+  };
+  const msg = (name: string) => fieldMessage(problems, command.fieldErrors, name);
+
+  return (
+    <ActionPanel
+      title={t.rilasciaTitolo}
+      intro={t.rilasciaTesto}
+      pending={command.pending}
+      error={command.error}
+      onSubmit={submit}
+      onClose={onClose}
+      submitLabel={t.rilascia}
+    >
+      <ArticlePicker value={article} onChange={() => {}} locked />
+      <Recap
+        items={[
+          [t.ubicazione, row.codice_ubicazione],
+          [t.statoDa, testi.stati[row.stato_stock] ?? row.stato_stock],
+          [t.inGiacenza, formatQty(row.quantita)],
+        ]}
+      />
+      {serial ? (
+        <UnitSelect
+          idArticolo={row.id_articolo}
+          idUbicazione={row.id_ubicazione}
+          stato={row.stato_stock}
+          value={unit}
+          onChange={setUnit}
+          error={msg('id_unita_prodotto')}
+        />
+      ) : (
+        <QuantityField value={quantity} onChange={setQuantity} error={msg('quantita')} />
+      )}
+    </ActionPanel>
+  );
+}

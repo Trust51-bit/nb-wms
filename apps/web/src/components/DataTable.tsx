@@ -13,15 +13,18 @@ export function DataTable<T>({
   rowKey,
   rowClass,
   caption,
+  tall = false,
 }: {
   columns: readonly Column<T>[];
   rows: readonly T[];
   rowKey: (row: T) => string | number;
   rowClass?: (row: T) => string | undefined;
   caption: string;
+  /** Fill the page height instead of the compact card height. */
+  tall?: boolean;
 }) {
   return (
-    <div className="table-wrap">
+    <div className={tall ? 'table-wrap table-wrap-tall' : 'table-wrap'}>
       <table className="table">
         <caption className="sr-only">{caption}</caption>
         <thead>

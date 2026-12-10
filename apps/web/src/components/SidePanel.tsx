@@ -25,6 +25,15 @@ export function SidePanel({
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
+  // A panel unmounted while open (its owner drops it) is closed properly: the browser then gives
+  // focus back to the control that opened it.
+  useEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
+  }, []);
+
   return (
     <dialog
       ref={ref}

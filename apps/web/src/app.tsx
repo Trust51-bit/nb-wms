@@ -3,7 +3,10 @@ import { Layout } from './components/Layout.js';
 import { Spinner } from './components/Spinner.js';
 import { ToastProvider } from './components/Toast.js';
 import { Dashboard } from './pages/Dashboard.js';
+import { Disponibilita } from './pages/Disponibilita.js';
+import { Giacenze } from './pages/Giacenze.js';
 import { Login } from './pages/Login.js';
+import { Movimenti } from './pages/Movimenti.js';
 import { Placeholder } from './pages/Placeholder.js';
 import { type Route, useRoute } from './router.js';
 import { SessionProvider, useSession } from './session.js';
@@ -21,6 +24,9 @@ const TITLES: Partial<Record<Route['name'], string>> = {
 
 function Screen({ route }: { route: Route }) {
   if (route.name === 'cruscotto') return <Dashboard />;
+  if (route.name === 'giacenze') return <Giacenze />;
+  if (route.name === 'disponibilita') return <Disponibilita />;
+  if (route.name === 'movimenti') return <Movimenti />;
   if (route.name === 'non-trovata') return <Placeholder notFound />;
   if (route.name === 'anagrafiche') {
     return <Placeholder title={testi.nav[route.params.tipo as 'articoli'] ?? testi.nav.articoli} />;

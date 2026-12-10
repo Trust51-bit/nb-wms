@@ -1,7 +1,7 @@
 import { MASTER_DATA_TYPES, upsertMasterDataSchema, z } from '@nbwms/shared';
 import type { FastifyInstance } from 'fastify';
 import { COMMANDS } from './commands.js';
-import { anomaliesQuery } from './dashboard.js';
+import { anomaliesQuery, unitsQuery } from './dashboard.js';
 import { ordersQuery, searchableQuery, sitesQuery } from './master-data-read.js';
 import {
   availabilityQuery,
@@ -131,6 +131,12 @@ function interfacePaths(): Record<string, Operation> {
       get: objectOperation('Ordine cliente con le righe', { parameters: idPath }),
     },
     '/api/v1/anomalie': { get: pagedOperation('Anomalie', anomaliesQuery) },
+    '/api/v1/unita': {
+      get: pagedOperation(
+        'Esemplari a seriale di un articolo (id_articolo obbligatorio)',
+        unitsQuery,
+      ),
+    },
     '/api/v1/sistema': {
       get: objectOperation('Stato del sistema (percorso del database solo con wms:admin)'),
     },
@@ -235,7 +241,12 @@ export function buildOpenApiDocument(): JsonSchema {
       '/api/v1/disponibilita': {
         get: readOperation('Disponibilità per articolo e sede', availabilityQuery),
       },
-      '/api/v1/movimenti': { get: readOperation('Movimenti, ordinati per id', movementsQuery) },
+      '/api/v1/movimenti': {
+        get: readOperation(
+          'Movimenti con codici articolo/ubicazioni e nome sede; ordine=asc (predefinito) o desc, dopo_id segue l’ordine scelto',
+          movementsQuery,
+        ),
+      },
       '/api/v1/ubicazioni': { get: readOperation('Ubicazioni', locationsQuery) },
       '/api/v1/ubicazioni/{id}': {
         get: {

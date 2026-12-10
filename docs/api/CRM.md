@@ -136,7 +136,7 @@ curl "$U/api/v1/disponibilita?limite=500&cursore=500.1" -H "$H"        # finché
 
 ### Letture aggiuntive per l'interfaccia (`wms:read`)
 
-`movimenti` accetta anche `causale` (INBOUND, OUTBOUND, TRANSFER, STOCK_BLOCK, STOCK_RELEASE, ADJUSTMENT_IN, ADJUSTMENT_OUT) e `dal`/`al` (AAAA-MM-GG o data e ora ISO, estremi inclusi); `giacenze` accetta `cerca` (codice o descrizione dell'articolo, senza distinzione di maiuscole per le lettere ASCII).
+`movimenti` accetta anche `causale` (INBOUND, OUTBOUND, TRANSFER, STOCK_BLOCK, STOCK_RELEASE, ADJUSTMENT_IN, ADJUSTMENT_OUT) e `dal`/`al` (AAAA-MM-GG o data e ora ISO, estremi inclusi); `movimenti` accetta anche `ordine=asc|desc` (predefinito `asc`; con `desc` i più recenti vengono per primi e `dopo_id` indica «id minore di»: per la pagina seguente usare l'ultimo `id_movimento` ricevuto). Le righe di `movimenti` (e `ultimi_movimenti` del cruscotto) includono `articolo_codice`, `articolo_descrizione`, `ubicazione_da_codice`, `ubicazione_a_codice` e `sede_nome`; quelle di `giacenze` e `disponibilita` `articolo_codice`, `articolo_descrizione`, `articolo_serializzato` e `sede_nome`; `riserve_scoperte` ha `sede_nome`. `giacenze` accetta `cerca` (codice o descrizione dell'articolo, senza distinzione di maiuscole per le lettere ASCII).
 
 Le liste nuove rispondono `{"ok":true,"dati":{"elementi":[...],"prossimo":"<cursore>|null"}}`: `limite` (1–500, predefinito **50**) e `dopo` (il `prossimo` della pagina precedente; opaco).
 
@@ -146,6 +146,7 @@ Le liste nuove rispondono `{"ok":true,"dati":{"elementi":[...],"prossimo":"<curs
 | `GET /api/v1/anagrafiche/{sedi,articoli,clienti,fornitori}` | elenchi; `cerca` (non per sedi) |
 | `GET /api/v1/anagrafiche/ordini?stato=&cerca=` e `/ordini/{id}` | ordini cliente; il dettaglio include le righe con codice e descrizione dell'articolo |
 | `GET /api/v1/anomalie?stato=aperta\|chiusa&tipo=` | anomalie |
+| `GET /api/v1/unita?id_articolo=&id_ubicazione=&stato=` | esemplari a seriale presenti di un articolo (`id_articolo` obbligatorio) |
 | `GET /api/v1/sistema` | versione, avvio, coda CRM; `database.percorso` solo per amministratore o `wms:admin` |
 | `GET /api/v1/token`, `POST /api/v1/token`, `POST /api/v1/token/{id}/revoca` | gestione token (`wms:admin`), stesse regole di `nbwms token`; `POST` accetta `{nome, ambiti, scade_il?}` (data AAAA-MM-GG) e mostra il token una sola volta |
 

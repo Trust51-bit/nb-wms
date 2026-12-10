@@ -76,6 +76,7 @@ export const stockQuery = z.strictObject({
 export const availabilityQuery = z.strictObject({
   id_articolo: id.optional(),
   id_sede: id.optional(),
+  cerca: searchText.optional(),
   limite: snapshotLimit,
   cursore: availabilityCursor.optional(),
 });
@@ -88,6 +89,8 @@ export const movementsQuery = z.strictObject({
   causale: z.enum(CAUSALI).optional(),
   dal: isoDate.optional(),
   al: isoDate.optional(),
+  /** `asc` (default, backward compatible) or `desc`; `dopo_id` then means "after" in that order. */
+  ordine: z.enum(['asc', 'desc']).default('asc'),
   ...page,
 });
 export const locationsQuery = z.strictObject({
@@ -113,17 +116,19 @@ async function listStock(db: Db, q: z.infer<typeof stockQuery>) {
   let query = db
     .selectFrom('SALDO_STOCK as s')
     .innerJoin('UBICAZIONE as u', 'u.id_ubicazione', 's.id_ubicazione')
+    .innerJoin('ARTICOLO as a', 'a.id_articolo', 's.id_articolo')
+    .innerJoin('SEDE as sd', 'sd.id_sede', 'u.id_sede')
     .select(['s.id_articolo', 's.id_ubicazione', 'u.id_sede', 'u.codice as codice_ubicazione'])
     .select(['s.stato_stock', 's.quantita', 's.aggiornato_il'])
+    .select(['a.codice as articolo_codice', 'a.descrizione as articolo_descrizione'])
+    .select(['a.serializzato as articolo_serializzato', 'sd.nome as sede_nome'])
     .where('s.quantita', '!=', 0);
   if (q.id_articolo !== undefined) query = query.where('s.id_articolo', '=', q.id_articolo);
   if (q.id_sede !== undefined) query = query.where('u.id_sede', '=', q.id_sede);
   if (q.id_ubicazione !== undefined) query = query.where('s.id_ubicazione', '=', q.id_ubicazione);
   if (q.stato !== undefined) query = query.where('s.stato_stock', '=', q.stato);
   if (q.cerca !== undefined) {
-    query = query
-      .innerJoin('ARTICOLO as a', 'a.id_articolo', 's.id_articolo')
-      .where(containsAny(['a.codice', 'a.descrizione'], q.cerca));
+    query = query.where(containsAny(['a.codice', 'a.descrizione'], q.cerca));
   }
   const cursor = q.cursore;
   if (cursor !== undefined) {
@@ -151,42 +156,66 @@ function pageOf<T>(rows: T[], limit: number, cursorOf: (row: T) => string): Page
 }
 
 async function listAvailability(db: Db, q: z.infer<typeof availabilityQuery>) {
-  let query = db.selectFrom('V_DISPONIBILITA').selectAll();
-  if (q.id_articolo !== undefined) query = query.where('id_articolo', '=', q.id_articolo);
-  if (q.id_sede !== undefined) query = query.where('id_sede', '=', q.id_sede);
+  let query = db
+    .selectFrom('V_DISPONIBILITA as v')
+    .innerJoin('ARTICOLO as a', 'a.id_articolo', 'v.id_articolo')
+    .innerJoin('SEDE as sd', 'sd.id_sede', 'v.id_sede')
+    .selectAll('v')
+    .select(['a.codice as articolo_codice', 'a.descrizione as articolo_descrizione'])
+    .select(['a.serializzato as articolo_serializzato', 'sd.nome as sede_nome']);
+  if (q.id_articolo !== undefined) query = query.where('v.id_articolo', '=', q.id_articolo);
+  if (q.id_sede !== undefined) query = query.where('v.id_sede', '=', q.id_sede);
+  if (q.cerca !== undefined)
+    query = query.where(containsAny(['a.codice', 'a.descrizione'], q.cerca));
   const cursor = q.cursore;
   if (cursor !== undefined) {
     query = query.where(
-      sql<boolean>`(id_articolo, id_sede) > (${cursor.idArticolo}, ${cursor.idSede})`,
+      sql<boolean>`(v.id_articolo, v.id_sede) > (${cursor.idArticolo}, ${cursor.idSede})`,
     );
   }
   const rows = await query
-    .orderBy('id_articolo')
-    .orderBy('id_sede')
+    .orderBy('v.id_articolo')
+    .orderBy('v.id_sede')
     .limit(q.limite + 1)
     .execute();
   return pageOf(rows, q.limite, (r) => `${r.id_articolo}.${r.id_sede}`);
 }
 
 async function listMovements(db: Db, q: z.infer<typeof movementsQuery>) {
-  let query = db.selectFrom('MOVIMENTO_STOCK').selectAll();
-  if (q.id_articolo !== undefined) query = query.where('id_articolo', '=', q.id_articolo);
-  if (q.id_sede !== undefined) query = query.where('id_sede', '=', q.id_sede);
+  let query = db
+    .selectFrom('MOVIMENTO_STOCK as m')
+    .innerJoin('ARTICOLO as a', 'a.id_articolo', 'm.id_articolo')
+    .innerJoin('SEDE as sd', 'sd.id_sede', 'm.id_sede')
+    .leftJoin('UBICAZIONE as ud', 'ud.id_ubicazione', 'm.id_ubicazione_da')
+    .leftJoin('UBICAZIONE as ua', 'ua.id_ubicazione', 'm.id_ubicazione_a')
+    .leftJoin('MOVIMENTO_STOCK as storno', 'storno.id_movimento_stornato', 'm.id_movimento')
+    .selectAll('m')
+    .select(['a.codice as articolo_codice', 'a.descrizione as articolo_descrizione'])
+    .select(['ud.codice as ubicazione_da_codice', 'ua.codice as ubicazione_a_codice'])
+    .select(['sd.nome as sede_nome', 'storno.id_movimento as stornato_da']);
+  if (q.id_articolo !== undefined) query = query.where('m.id_articolo', '=', q.id_articolo);
+  if (q.id_sede !== undefined) query = query.where('m.id_sede', '=', q.id_sede);
   if (q.id_unita_prodotto !== undefined) {
-    query = query.where('id_unita_prodotto', '=', q.id_unita_prodotto);
+    query = query.where('m.id_unita_prodotto', '=', q.id_unita_prodotto);
   }
-  if (q.tipo !== undefined) query = query.where('tipo', '=', q.tipo);
-  if (q.causale !== undefined) query = query.where('tipo', '=', q.causale);
-  if (q.dal !== undefined) query = query.where('registrato_il', '>=', startOf(q.dal));
+  if (q.tipo !== undefined) query = query.where('m.tipo', '=', q.tipo);
+  if (q.causale !== undefined) query = query.where('m.tipo', '=', q.causale);
+  if (q.dal !== undefined) query = query.where('m.registrato_il', '>=', startOf(q.dal));
   if (q.al !== undefined) query = query.where(...endBound(q.al));
   const location = q.id_ubicazione;
   if (location !== undefined) {
     query = query.where((eb) =>
-      eb.or([eb('id_ubicazione_da', '=', location), eb('id_ubicazione_a', '=', location)]),
+      eb.or([eb('m.id_ubicazione_da', '=', location), eb('m.id_ubicazione_a', '=', location)]),
     );
   }
-  if (q.dopo_id !== undefined) query = query.where('id_movimento', '>', q.dopo_id);
-  return query.orderBy('id_movimento').limit(q.limite).execute();
+  const newestFirst = q.ordine === 'desc';
+  if (q.dopo_id !== undefined) {
+    query = query.where('m.id_movimento', newestFirst ? '<' : '>', q.dopo_id);
+  }
+  return query
+    .orderBy('m.id_movimento', newestFirst ? 'desc' : 'asc')
+    .limit(q.limite)
+    .execute();
 }
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -198,10 +227,10 @@ function startOf(value: string): string {
 }
 
 /** Inclusive upper bound: a bare date covers its whole day. */
-function endBound(value: string): ['registrato_il', '<' | '<=', string] {
-  if (!DATE_ONLY.test(value)) return ['registrato_il', '<=', new Date(value).toISOString()];
+function endBound(value: string): ['m.registrato_il', '<' | '<=', string] {
+  if (!DATE_ONLY.test(value)) return ['m.registrato_il', '<=', new Date(value).toISOString()];
   const next = new Date(Date.parse(`${value}T00:00:00.000Z`) + DAY_MS);
-  return ['registrato_il', '<', next.toISOString()];
+  return ['m.registrato_il', '<', next.toISOString()];
 }
 
 async function listLocations(db: Db, q: z.infer<typeof locationsQuery>) {

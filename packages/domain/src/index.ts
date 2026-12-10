@@ -67,3 +67,4 @@ export {
 } from './queries/master-data.js';
 export { containsAny, decodeCursor, type Page, pageOf } from './queries/paging.js';
 export { outboxStatus } from './queries/system.js';
+export { listUnits } from './queries/units.js';

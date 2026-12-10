@@ -92,6 +92,7 @@ describe('dashboard', () => {
         descrizione: 'VITI-M4',
         id_sede: ctx.siteId,
         libera: -3,
+        sede_nome: 'Centrale',
       },
     ]);
   });
@@ -373,5 +374,160 @@ describe('validation', () => {
     const res = (await get('/api/v1/anagrafiche/clienti')).json();
     expect(res.dati.elementi).toHaveLength(50);
     expect(res.dati.prossimo).not.toBeNull();
+  });
+});
+
+describe('stock reads carry codes and names', () => {
+  it('movimenti rows include article, location and site codes', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 10);
+    const [row] = (await get('/api/v1/movimenti')).json().dati;
+    expect(row).toMatchObject({
+      articolo_codice: 'VITI-M4',
+      articolo_descrizione: expect.any(String),
+      ubicazione_da_codice: null,
+      ubicazione_a_codice: 'A-01-01',
+      sede_nome: 'Centrale',
+    });
+  });
+
+  it('movimenti ordine=desc is newest first and defaults to asc', async () => {
+    for (const shelf of [ctx.shelfA, ctx.shelfB, ctx.shelfA]) {
+      await seedStock(ctx.db, ctx.articleId, shelf, 1);
+    }
+    const asc = (await get('/api/v1/movimenti')).json().dati.map(idOf);
+    const desc = (await get('/api/v1/movimenti?ordine=desc')).json().dati.map(idOf);
+    expect(asc).toEqual([...asc].sort((a, b) => a - b));
+    expect(desc).toEqual([...asc].reverse());
+  });
+
+  it('movimenti ordine=desc pages by dopo_id without gaps or repeats', async () => {
+    for (let i = 0; i < 5; i += 1) await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 1);
+    const seen: number[] = [];
+    let after: number | undefined;
+    for (let guard = 0; guard < 5; guard += 1) {
+      const suffix = after === undefined ? '' : `&dopo_id=${after}`;
+      const rows = (await get(`/api/v1/movimenti?ordine=desc&limite=2${suffix}`)).json().dati;
+      if (rows.length === 0) break;
+      seen.push(...rows.map(idOf));
+      after = rows[rows.length - 1].id_movimento;
+    }
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(5);
+    expect(seen).toEqual([...seen].sort((a, b) => b - a));
+  });
+
+  it('movimenti ordine filters still apply and a bad ordine is 400', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 1);
+    await seedStock(ctx.db, ctx.otherArticleId, ctx.shelfB, 1);
+    const rows = (
+      await get(`/api/v1/movimenti?ordine=desc&id_articolo=${ctx.otherArticleId}`)
+    ).json().dati;
+    expect(rows).toHaveLength(1);
+    expect((await get('/api/v1/movimenti?ordine=su')).statusCode).toBe(400);
+  });
+
+  it('giacenze rows include article code, description, location code and site name', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 5);
+    const [row] = (await get('/api/v1/giacenze')).json().dati;
+    expect(row).toMatchObject({
+      articolo_codice: 'VITI-M4',
+      codice_ubicazione: 'A-01-01',
+      sede_nome: 'Centrale',
+      articolo_serializzato: 0,
+    });
+    expect(typeof row.articolo_descrizione).toBe('string');
+  });
+
+  it('disponibilita rows include article code, description and site name', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 5);
+    const body = (await get('/api/v1/disponibilita')).json();
+    expect(body.dati[0]).toMatchObject({ articolo_codice: 'VITI-M4', sede_nome: 'Centrale' });
+    expect(body.dati[0].articolo_descrizione).toEqual(expect.any(String));
+    expect(body.cursore_successivo).toBeNull();
+  });
+
+  it('dashboard movimenti and riserve scoperte carry codes and site names', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 2);
+    await ctx.db
+      .insertInto('RISERVA')
+      .values({ id_articolo: ctx.articleId, id_sede: ctx.siteId, quantita: 5, creato_da: 1 })
+      .execute();
+    const d = (await get('/api/v1/cruscotto')).json().dati;
+    expect(d.ultimi_movimenti[0]).toMatchObject({
+      articolo_codice: 'VITI-M4',
+      ubicazione_a_codice: 'A-01-01',
+      sede_nome: 'Centrale',
+    });
+    expect(d.riserve_scoperte[0]).toMatchObject({ codice: 'VITI-M4', sede_nome: 'Centrale' });
+  });
+
+  it('unita lists the serial units of an article by location and state', async () => {
+    const serial = await ctx.db
+      .insertInto('ARTICOLO')
+      .values({ codice: 'PC-1', descrizione: 'Portatile', serializzato: 1 })
+      .returning('id_articolo')
+      .executeTakeFirstOrThrow();
+    for (const [n, stato] of [
+      ['A', 'disponibile'],
+      ['B', 'bloccato'],
+    ] as const) {
+      await ctx.db
+        .insertInto('UNITA_PRODOTTO')
+        .values({
+          id_articolo: serial.id_articolo,
+          barcode_interno: `BC-${n}`,
+          seriale_produttore: `SN-${n}`,
+          presenza: 'presente',
+          stato_stock: stato,
+          id_sede: ctx.siteId,
+          id_ubicazione: ctx.shelfA,
+        })
+        .execute();
+    }
+    const all = (await get(`/api/v1/unita?id_articolo=${serial.id_articolo}`)).json().dati;
+    expect(all.elementi.map((u: { seriale_produttore: string }) => u.seriale_produttore)).toEqual([
+      'SN-A',
+      'SN-B',
+    ]);
+    const blocked = (
+      await get(`/api/v1/unita?id_articolo=${serial.id_articolo}&stato=bloccato`)
+    ).json().dati;
+    expect(blocked.elementi).toHaveLength(1);
+    expect((await get('/api/v1/unita')).statusCode).toBe(400);
+  });
+});
+
+function idOf(row: { id_movimento: number }): number {
+  return row.id_movimento;
+}
+
+describe('movimenti stornato_da and disponibilita cerca', () => {
+  it('movimenti marks a reversed movement with the id of its reversal', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 3);
+    const [original] = (await get('/api/v1/movimenti')).json().dati;
+    const reversal = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/comandi/reverse-movement',
+      headers: {
+        ...bearer((await tokenWith(ctx.db, ['wms:admin'])).token),
+        'idempotency-key': 'storno-1',
+      },
+      payload: { id_movimento: original.id_movimento, motivo: 'errore di carico' },
+    });
+    expect(reversal.statusCode).toBe(200);
+    const rows = (await get('/api/v1/movimenti?ordine=desc')).json().dati;
+    const reversed = rows.find(
+      (r: { id_movimento: number }) => r.id_movimento === original.id_movimento,
+    );
+    expect(reversed.stornato_da).toBe(rows[0].id_movimento);
+    expect(rows[0].stornato_da).toBeNull();
+  });
+
+  it('disponibilita cerca matches article code or description', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 1);
+    await seedStock(ctx.db, ctx.otherArticleId, ctx.shelfB, 1);
+    const found = (await get('/api/v1/disponibilita?cerca=dadi')).json().dati;
+    expect(found).toHaveLength(1);
+    expect(found[0].articolo_codice).toBe('DADI-M4');
   });
 });
