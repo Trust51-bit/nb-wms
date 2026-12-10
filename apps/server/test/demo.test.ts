@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,13 +8,7 @@ import { seedDemo } from '@nbwms/domain';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import {
-  acquireInstanceLock,
-  openBrowser,
-  pickPort,
-  releaseOnSignals,
-  resolveDataDir,
-} from '../src/demo.js';
+import { openBrowser, pickPort, releaseOnSignals, resolveDataDir } from '../src/demo.js';
 import { hashPassword, verifyPassword } from '../src/passwords.js';
 import { makeTempDir, removeDir, spawnBin, TEST_TIMEOUT_MS, waitFor } from './bin-helpers.js';
 
@@ -65,87 +59,6 @@ describe('resolveDataDir', () => {
     expect(resolveDataDir(t, 'linux', { XDG_DATA_HOME: xdg }, '/home/u')).toBe(join(xdg, 'nb-wms'));
     const home = join(dir, 'home');
     expect(resolveDataDir(t, 'linux', {}, home)).toBe(join(home, '.local', 'share', 'nb-wms'));
-  });
-});
-
-const alive = async () => true;
-const LOCK = () => join(dir, 'nbwms.lock');
-
-describe('acquireInstanceLock', () => {
-  it('second demo instance reuses the running one', async () => {
-    const first = await acquireInstanceLock(dir, alive);
-    if (!('release' in first)) throw new Error('expected the lock');
-    first.setUrl('http://127.0.0.1:8420');
-    const second = await acquireInstanceLock(dir, alive);
-    expect(second).toEqual({ runningUrl: 'http://127.0.0.1:8420' });
-    first.release();
-    const third = await acquireInstanceLock(dir, alive);
-    expect('release' in third).toBe(true);
-    if ('release' in third) third.release();
-  });
-
-  it('replaces a stale lock whose pid is not alive', async () => {
-    writeFileSync(LOCK(), JSON.stringify({ pid: 2 ** 30, url: 'http://127.0.0.1:1' }));
-    const lock = await acquireInstanceLock(dir, alive);
-    expect('release' in lock).toBe(true);
-    if ('release' in lock) lock.release();
-  });
-
-  it('replaces a lock with a reused (live) pid but a dead URL', async () => {
-    writeFileSync(LOCK(), JSON.stringify({ pid: process.pid, url: 'http://127.0.0.1:1' }));
-    const lock = await acquireInstanceLock(dir); // default probe: nothing listens on port 1
-    expect('release' in lock).toBe(true);
-    if ('release' in lock) lock.release();
-  });
-
-  it(
-    'exactly one of many concurrent starters owns the lock',
-    async () => {
-      // The owner publishes its URL at once, as the real server does after it starts listening.
-      const results = await Promise.all(
-        Array.from({ length: 8 }, () =>
-          acquireInstanceLock(dir, alive).then((result) => {
-            if ('setUrl' in result) result.setUrl('http://127.0.0.1:9');
-            return result;
-          }),
-        ),
-      );
-      const owners = results.filter((r) => 'release' in r);
-      expect(owners).toHaveLength(1);
-      const owner = owners[0];
-      if (owner !== undefined && 'release' in owner) owner.release();
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  it(
-    'a lock that is being written (unparsable, young) is not stale',
-    async () => {
-      writeFileSync(LOCK(), '{"pid":');
-      const pending = acquireInstanceLock(dir, alive);
-      await new Promise((r) => setTimeout(r, 300));
-      writeFileSync(LOCK(), JSON.stringify({ pid: process.pid, url: 'http://127.0.0.1:8420' }));
-      expect(await pending).toEqual({ runningUrl: 'http://127.0.0.1:8420' });
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  it('an unparsable old lock is stale', async () => {
-    writeFileSync(LOCK(), 'garbage');
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(LOCK(), old, old);
-    const lock = await acquireInstanceLock(dir, alive);
-    expect('release' in lock).toBe(true);
-    if ('release' in lock) lock.release();
-  });
-
-  it('a lock whose URL is not a loopback http URL is corrupt, never trusted', async () => {
-    writeFileSync(LOCK(), JSON.stringify({ pid: process.pid, url: 'http://x&calc' }));
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(LOCK(), old, old);
-    const lock = await acquireInstanceLock(dir, alive);
-    expect('release' in lock).toBe(true);
-    if ('release' in lock) lock.release();
   });
 });
 

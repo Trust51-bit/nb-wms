@@ -1,16 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import {
-  accessSync,
-  constants,
-  linkSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { accessSync, constants, mkdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -18,6 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { migrateToLatest, openDatabase } from '@nbwms/db';
 import { seedDemo } from '@nbwms/domain';
 import { loadConfig } from './config.js';
+import {
+  acquireInstanceLock,
+  type InstanceLock,
+  isLocalUrl,
+  readOwnerUrl,
+} from './instance-lock.js';
 import { hashPassword } from './passwords.js';
 import { startServer } from './server.js';
 import { createShutdown } from './shutdown.js';
@@ -29,11 +24,8 @@ import { loadUiAssetsFromDir, loadUiAssetsFromSea, type UiAssets } from './stati
 
 export const DATA_DIR_NAME = 'nbwms-dati';
 export const DEMO_DB_NAME = 'nbwms-demo.sqlite';
-export const LOCK_FILE_NAME = 'nbwms.lock';
 export const DEFAULT_DEMO_PORT = 8420;
 const PORT_ATTEMPTS = 20;
-const LOCK_URL_WAIT_MS = 5_000;
-const LOCK_POLL_MS = 100;
 const TRANSLOCATION_MARKER = '/AppTranslocation/';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -70,22 +62,14 @@ export function resolveDataDir(
   return fallback;
 }
 
-export type InstanceLock = { release(): void; setUrl(url: string): void };
-
-/** The only address ever trusted from a lock file or handed to the OS to open. */
-const LOCAL_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}\/?$/;
-export const isLocalUrl = (value: string): boolean => LOCAL_URL.test(value);
-
 const PROBE_TIMEOUT_MS = 1_000;
-/** A lock file that cannot be parsed yet is "being written" for this long, then it is stale. */
-const YOUNG_LOCK_MS = 2_000;
+const OWNER_RETRIES = 10;
+const OWNER_RETRY_MS = 500;
 
-type LockContent = { pid: number; url?: string };
-type RawLock = { raw: string; content: LockContent | undefined; ageMs: number };
 export type Probe = (url: string) => Promise<boolean>;
 
-/** True when something answers like NB WMS on the address (a reused pid proves nothing). */
-const probeRunning: Probe = async (url) => {
+/** True when something answers like NB WMS on the address. */
+export const probeRunning: Probe = async (url) => {
   try {
     const response = await fetch(`${url.replace(/\/$/, '')}/api/v1/openapi.json`, {
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
@@ -96,123 +80,24 @@ const probeRunning: Probe = async (url) => {
   }
 };
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-function parseLock(raw: string): LockContent | undefined {
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (typeof value !== 'object' || value === null) return undefined;
-    const { pid, url } = value as Record<string, unknown>;
-    if (typeof pid !== 'number') return undefined;
-    if (url === undefined) return { pid };
-    return typeof url === 'string' && isLocalUrl(url) ? { pid, url } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function readLock(path: string): RawLock | undefined {
-  try {
-    const raw = readFileSync(path, 'utf8');
-    return { raw, content: parseLock(raw), ageMs: Date.now() - statSync(path).mtimeMs };
-  } catch {
-    return undefined;
-  }
-}
-
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
-/** Writes the lock content to a private file and links it into place: never seen half-written. */
-function createLockAtomically(path: string, content: LockContent): boolean {
-  const temp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(temp, JSON.stringify(content));
-  try {
-    linkSync(temp, path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
-    throw error;
-  } finally {
-    rmSync(temp, { force: true });
-  }
-}
-
 /**
- * Removes a lock judged stale. It is first moved aside (atomic), then checked: if what we moved
- * is not the stale content we looked at, a new owner got in between and the lock goes back.
+ * The URL of the instance that owns the lock. It may still be starting or busy, so the answer is
+ * awaited for a few seconds; when it never comes the caller must NOT take over (the owner is alive).
  */
-function removeStale(path: string, stale: RawLock): void {
-  const aside = `${path}.stale.${process.pid}.${randomBytes(4).toString('hex')}`;
-  try {
-    renameSync(path, aside);
-  } catch {
-    return; // already gone or replaced
-  }
-  try {
-    if (readFileSync(aside, 'utf8') === stale.raw) return;
-    try {
-      linkSync(aside, path);
-    } catch {
-      // someone else took the lock meanwhile: theirs wins
-    }
-  } finally {
-    rmSync(aside, { force: true });
-  }
-}
-
-type Verdict = { kind: 'stale' } | { kind: 'running'; url: string } | { kind: 'starting' };
-
-async function judge(lock: RawLock, probe: Probe): Promise<Verdict> {
-  if (lock.content === undefined) {
-    return lock.ageMs < YOUNG_LOCK_MS ? { kind: 'starting' } : { kind: 'stale' };
-  }
-  if (!isAlive(lock.content.pid)) return { kind: 'stale' };
-  if (lock.content.url === undefined) return { kind: 'starting' };
-  return (await probe(lock.content.url))
-    ? { kind: 'running', url: lock.content.url }
-    : { kind: 'stale' };
-}
-
-/**
- * Takes the instance lock of a data folder, atomically. A live instance yields its URL (checked
- * with a probe: a reused pid alone proves nothing); a stale lock is replaced.
- */
-export async function acquireInstanceLock(
+export async function findRunningInstance(
   dataDir: string,
   probe: Probe = probeRunning,
-): Promise<InstanceLock | { runningUrl: string }> {
-  const path = join(dataDir, LOCK_FILE_NAME);
-  const deadline = Date.now() + LOCK_URL_WAIT_MS;
-  while (Date.now() <= deadline) {
-    if (createLockAtomically(path, { pid: process.pid })) return ownedLock(path);
-    const existing = readLock(path);
-    if (existing === undefined) continue; // vanished: try again
-    const verdict = await judge(existing, probe);
-    if (verdict.kind === 'running') return { runningUrl: verdict.url };
-    if (verdict.kind === 'stale') removeStale(path, existing);
-    else await sleep(LOCK_POLL_MS);
+  retries = OWNER_RETRIES,
+  intervalMs = OWNER_RETRY_MS,
+): Promise<string | undefined> {
+  for (let attempt = 0; attempt < retries; attempt += 1) {
+    const url = readOwnerUrl(dataDir);
+    if (url !== undefined && (await probe(url))) return url;
+    await sleep(intervalMs);
   }
-  throw new StartupError(
-    `Un’altra copia di NB WMS sembra in avvio (file ${path}): riprova tra qualche secondo.`,
-  );
-}
-
-function ownedLock(path: string): InstanceLock {
-  return {
-    release: () => rmSync(path, { force: true }),
-    setUrl: (url) => {
-      const temp = `${path}.${process.pid}.url`;
-      writeFileSync(temp, JSON.stringify({ pid: process.pid, url }));
-      renameSync(temp, path);
-    },
-  };
+  return undefined;
 }
 
 function canListen(port: number): Promise<number | undefined> {
@@ -335,15 +220,27 @@ export function releaseOnSignals(
   }
 }
 
+async function reuseRunningInstance(
+  dataDir: string,
+  options: DemoOptions,
+  io: DemoIo,
+): Promise<number> {
+  const url = await findRunningInstance(dataDir);
+  if (url === undefined) {
+    throw new StartupError(
+      'NB WMS è già in esecuzione (avvio in corso o bloccato). Attendi qualche secondo e riprova; se il problema persiste chiudi l’altra finestra di NB WMS.',
+    );
+  }
+  io.stdout(`NB WMS demo è già in esecuzione su ${url}.`);
+  if (!options.noBrowser) openBrowser(url, io.stdout);
+  return 0;
+}
+
 /** Runs `nbwms demo`; resolves with the exit code once started (the server keeps the process alive). */
 export async function runDemo(options: DemoOptions, io: DemoIo): Promise<number> {
   const dataDir = resolveDataDir(await executableDir(io.env), process.platform, io.env);
-  const lock = await acquireInstanceLock(dataDir);
-  if ('runningUrl' in lock) {
-    io.stdout(`NB WMS demo è già in esecuzione su ${lock.runningUrl}.`);
-    if (!options.noBrowser) openBrowser(lock.runningUrl, io.stdout);
-    return 0;
-  }
+  const lock = acquireInstanceLock(dataDir);
+  if (lock === undefined) return reuseRunningInstance(dataDir, options, io);
   const control: { shutdown?: (reason: string, code?: number) => void } = {};
   releaseOnSignals(lock, () => control.shutdown);
   process.on('exit', () => lock.release());
