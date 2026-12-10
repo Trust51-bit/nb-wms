@@ -20,6 +20,7 @@ import { runDemo } from './demo.js';
 import { assertWebhookSecret, OutboxWorker, purgeOutbox } from './outbox-worker.js';
 import { scheduleDaily } from './scheduler.js';
 import { startServer } from './server.js';
+import { purgeExpiredSessions } from './sessions.js';
 import { createShutdown } from './shutdown.js';
 import { asStartupError, StartupError } from './startup-errors.js';
 import { guardOutput, stdoutHasFailed, writeConfirmed, writeLine } from './stdio.js';
@@ -353,14 +354,21 @@ function describeToken(token: TokenSummary): string {
 type NightlyJobs = {
   verify: (db: Kysely<DB>, io: CliIo) => Promise<number>;
   purge: (db: Kysely<DB>) => Promise<number>;
+  purgeSessions: (db: Kysely<DB>) => Promise<number>;
 };
 
 /** Runs the nightly jobs independently: one failing is reported and does not skip the other. */
 export async function runNightlyJobs(
   db: Kysely<DB>,
   io: CliIo,
-  jobs: NightlyJobs = { verify: verifyBalances, purge: purgeOutbox },
+  overrides: Partial<NightlyJobs> = {},
 ): Promise<void> {
+  const jobs: NightlyJobs = {
+    verify: verifyBalances,
+    purge: purgeOutbox,
+    purgeSessions: purgeExpiredSessions,
+    ...overrides,
+  };
   try {
     await jobs.verify(db, io);
   } catch (error) {
@@ -370,6 +378,11 @@ export async function runNightlyJobs(
     await jobs.purge(db);
   } catch (error) {
     io.stderr(`Pulizia notturna avvisi fallita: ${errorMessage(error)}`);
+  }
+  try {
+    await jobs.purgeSessions(db);
+  } catch (error) {
+    io.stderr(`Pulizia notturna sessioni fallita: ${errorMessage(error)}`);
   }
 }
 

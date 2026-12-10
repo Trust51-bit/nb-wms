@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { createSession } from '../src/sessions.js';
+import { createSession, sessionCookieName } from '../src/sessions.js';
 import { bearer, createTestContext, seedStock, type TestContext, tokenWith } from './helpers.js';
 
 let ctx: TestContext;
@@ -39,7 +39,7 @@ async function cookieFor(role: string): Promise<string> {
     .returning('id_utente')
     .executeTakeFirstOrThrow();
   const { token } = await createSession(ctx.db, user.id_utente);
-  return `nbwms_sessione=${token}`;
+  return `${sessionCookieName(ctx.config.port)}=${token}`;
 }
 
 async function addCustomer(id: number, ragione: string) {

@@ -106,6 +106,8 @@ export function registerStaticUi(app: FastifyInstance, assets: UiAssets): void {
     return reply
       .header('Cache-Control', hashed ? CACHE_IMMUTABLE : CACHE_REVALIDATE)
       .header('X-Content-Type-Options', 'nosniff')
+      .header('X-Frame-Options', 'DENY') // anti-clickjacking: nobody may frame the interface
+      .header('Content-Security-Policy', "frame-ancestors 'none'")
       .type(served.type)
       .send(served.body);
   });

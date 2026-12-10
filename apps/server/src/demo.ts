@@ -15,6 +15,7 @@ import {
 } from './instance-lock.js';
 import { hashPassword } from './passwords.js';
 import { startServer } from './server.js';
+import { purgeExpiredSessions } from './sessions.js';
 import { createShutdown } from './shutdown.js';
 import { asStartupError, StartupError } from './startup-errors.js';
 import { loadUiAssetsFromDir, loadUiAssetsFromSea, type UiAssets } from './static-ui.js';
@@ -126,13 +127,32 @@ export async function pickPort(
   );
 }
 
-type Launcher = (
-  command: string,
-  args: string[],
-) => { on(event: 'error', cb: () => void): void; unref(): void };
+export type LaunchSpec = { command: string; args: string[]; verbatim: boolean };
 
-const defaultLauncher: Launcher = (command, args) =>
-  spawn(command, args, { detached: true, stdio: 'ignore' });
+type Launcher = (spec: LaunchSpec) => {
+  on(event: 'error', cb: () => void): void;
+  unref(): void;
+};
+
+const defaultLauncher: Launcher = ({ command, args, verbatim }) =>
+  spawn(command, args, {
+    detached: true,
+    stdio: 'ignore',
+    ...(verbatim ? { windowsVerbatimArguments: true } : {}),
+  });
+
+/**
+ * The command that opens `url` in the default browser. On Windows the whole `start "" "<url>"`
+ * line is handed to cmd verbatim (Node would otherwise escape the empty title into `"\"\""`);
+ * the caller has already checked the URL with isLocalUrl, so it holds no quote or metacharacter.
+ */
+export function browserCommand(url: string, platform: NodeJS.Platform): LaunchSpec {
+  if (platform === 'darwin') return { command: 'open', args: [url], verbatim: false };
+  if (platform === 'win32') {
+    return { command: 'cmd', args: ['/d', '/s', '/c', `"start "" "${url}""`], verbatim: true };
+  }
+  return { command: 'xdg-open', args: [url], verbatim: false };
+}
 
 /** Opens the default browser; a failure is not fatal, the user is told the address instead. */
 export function openBrowser(
@@ -145,15 +165,9 @@ export function openBrowser(
     say('Indirizzo non valido: non apro il browser.');
     return;
   }
-  const [command, args] =
-    platform === 'darwin'
-      ? ['open', [url]]
-      : platform === 'win32'
-        ? ['cmd', ['/c', 'start', '""', url]]
-        : ['xdg-open', [url]];
   const fallback = () => say(`Apri il browser su ${url}`);
   try {
-    const child = launch(command as string, args as string[]);
+    const child = launch(browserCommand(url, platform));
     child.on('error', fallback);
     child.unref();
   } catch {
@@ -193,6 +207,7 @@ async function prepareDatabase(dbPath: string): Promise<void> {
   try {
     await migrateToLatest(handle.db);
     await seedDemo(handle.db, { hashPassword });
+    await purgeExpiredSessions(handle.db); // the demo has no nightly jobs
   } finally {
     await handle.close();
   }
@@ -236,22 +251,47 @@ async function reuseRunningInstance(
   return 0;
 }
 
+/** Test seams: the lock, the process-level hooks and the exit are replaceable. */
+export type DemoDeps = {
+  acquireLock?: (dataDir: string) => InstanceLock | undefined;
+  signals?: SignalSource;
+  exit?: (code: number) => void;
+};
+
+const NOT_WRITABLE_MESSAGE = (dataDir: string) =>
+  `Non riesco a scrivere nella cartella dei dati (${dataDir}): sposta il programma in una cartella tua, per esempio Documenti, e riprova.`;
+
+function takeLock(dataDir: string, deps: DemoDeps): InstanceLock | undefined {
+  try {
+    return (deps.acquireLock ?? acquireInstanceLock)(dataDir);
+  } catch (error) {
+    throw new StartupError(NOT_WRITABLE_MESSAGE(dataDir), { cause: error });
+  }
+}
+
 /** Runs `nbwms demo`; resolves with the exit code once started (the server keeps the process alive). */
-export async function runDemo(options: DemoOptions, io: DemoIo): Promise<number> {
+export async function runDemo(
+  options: DemoOptions,
+  io: DemoIo,
+  deps: DemoDeps = {},
+): Promise<number> {
   const dataDir = resolveDataDir(await executableDir(io.env), process.platform, io.env);
-  const lock = acquireInstanceLock(dataDir);
+  const lock = takeLock(dataDir, deps);
   if (lock === undefined) return reuseRunningInstance(dataDir, options, io);
+  const signals = deps.signals ?? process;
+  const exit = deps.exit ?? ((code: number) => process.exit(code));
   const control: { shutdown?: (reason: string, code?: number) => void } = {};
-  releaseOnSignals(lock, () => control.shutdown);
-  process.on('exit', () => lock.release());
+  releaseOnSignals(lock, () => control.shutdown, exit, signals);
+  signals.on('exit', () => lock.release());
   const dbPath = join(dataDir, DEMO_DB_NAME);
+  let port = options.port ?? DEFAULT_DEMO_PORT;
   try {
     await prepareDatabase(dbPath);
-    const port = await pickPort(options.port ?? DEFAULT_DEMO_PORT);
-    return await startDemoServer({ dbPath, dataDir, port, lock, options, io, control });
+    port = await pickPort(port);
+    return await startDemoServer({ dbPath, dataDir, port, lock, options, io, control, exit });
   } catch (error) {
     lock.release();
-    throw asStartupError(error, { dbPath, host: '127.0.0.1' });
+    throw asStartupError(error, { dbPath, host: '127.0.0.1', port, modalita: 'demo' });
   }
 }
 
@@ -263,6 +303,7 @@ type Started = {
   options: DemoOptions;
   io: DemoIo;
   control: { shutdown?: (reason: string, code?: number) => void };
+  exit: (code: number) => void;
 };
 
 async function startDemoServer({
@@ -273,6 +314,7 @@ async function startDemoServer({
   options,
   io,
   control,
+  exit,
 }: Started): Promise<number> {
   const ui = await findUiAssets(io.env);
   // No CRM webhook and no outbox worker: alerts stay queued, nothing leaves this computer.
@@ -289,22 +331,39 @@ async function startDemoServer({
       control.shutdown?.('database perso', 1);
     },
   });
-  lock.setUrl(server.address);
-  control.shutdown = createShutdown({
-    stopWork: async () => {
-      try {
-        await server.close();
-      } finally {
-        lock.release();
-      }
-    },
-    forceConnections: () => server.app.server.closeAllConnections(),
-    exit: (code) => process.exit(code),
-    log: (line) => io.stderr(line),
-  });
-  announce(server.address, dataDir, ui.assets !== undefined, ui.dir, io);
-  if (ui.assets !== undefined && !options.noBrowser) openBrowser(server.address, io.stdout);
-  return 0;
+  try {
+    publishUrl(lock, server.address, io);
+    control.shutdown = createShutdown({
+      stopWork: async () => {
+        try {
+          await server.close();
+        } finally {
+          lock.release();
+        }
+      },
+      forceConnections: () => server.app.server.closeAllConnections(),
+      exit,
+      log: (line) => io.stderr(line),
+    });
+    announce(server.address, dataDir, ui.assets !== undefined, ui.dir, io);
+    if (ui.assets !== undefined && !options.noBrowser) openBrowser(server.address, io.stdout);
+    return 0;
+  } catch (error) {
+    // Never leave a server listening without the lock: runDemo releases the lock after this.
+    await server.close().catch(() => undefined); // the original failure is the one to report
+    throw error;
+  }
+}
+
+/** The URL file only helps a second launch to find us; failing to write it is not fatal. */
+function publishUrl(lock: InstanceLock, url: string, io: DemoIo): void {
+  try {
+    lock.setUrl(url);
+  } catch {
+    io.stderr(
+      'Attenzione: non riesco a salvare l’indirizzo di NB WMS (forse un antivirus sta controllando il file). Il programma funziona lo stesso; se riapri NB WMS potrebbe chiederti di attendere.',
+    );
+  }
 }
 
 function announce(url: string, dataDir: string, hasUi: boolean, uiDir: string, io: DemoIo): void {

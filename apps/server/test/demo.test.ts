@@ -8,8 +8,18 @@ import { seedDemo } from '@nbwms/domain';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { openBrowser, pickPort, releaseOnSignals, resolveDataDir } from '../src/demo.js';
+import {
+  browserCommand,
+  type DemoIo,
+  openBrowser,
+  pickPort,
+  releaseOnSignals,
+  resolveDataDir,
+  runDemo,
+} from '../src/demo.js';
+import { acquireInstanceLock, type InstanceLock } from '../src/instance-lock.js';
 import { hashPassword, verifyPassword } from '../src/passwords.js';
+import { StartupError } from '../src/startup-errors.js';
 import { makeTempDir, removeDir, spawnBin, TEST_TIMEOUT_MS, waitFor } from './bin-helpers.js';
 
 let dir: string;
@@ -70,13 +80,126 @@ describe('openBrowser', () => {
       'http://x&calc',
       (line) => said.push(line),
       'win32',
-      (_cmd, args) => {
+      ({ args }) => {
         launched.push(args);
         return { on: () => undefined, unref: () => undefined };
       },
     );
     expect(launched).toEqual([]);
     expect(said.join('\n')).toMatch(/non valido/);
+  });
+});
+
+describe('browserCommand', () => {
+  const url = 'http://127.0.0.1:8420';
+
+  it('passes an empty start title and the literal URL to cmd on Windows', () => {
+    const spec = browserCommand(url, 'win32');
+    expect(spec.command).toBe('cmd');
+    expect(spec.verbatim).toBe(true);
+    expect(spec.args).toEqual(['/d', '/s', '/c', `"start "" "${url}""`]);
+  });
+
+  it('uses open on macOS and xdg-open elsewhere, without verbatim arguments', () => {
+    expect(browserCommand(url, 'darwin')).toEqual({
+      command: 'open',
+      args: [url],
+      verbatim: false,
+    });
+    expect(browserCommand(url, 'linux')).toEqual({
+      command: 'xdg-open',
+      args: [url],
+      verbatim: false,
+    });
+  });
+});
+
+describe('runDemo start-up failures', () => {
+  const UI_DIR = fileURLToPath(new URL('./fixtures/ui', import.meta.url));
+  const outputs = () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const io: DemoIo = {
+      env: { NBWMS_DEMO_DIR: dir, NBWMS_UI_DIR: UI_DIR },
+      stdout: (line) => out.push(line),
+      stderr: (line) => err.push(line),
+    };
+    return { io, out, err };
+  };
+  const failingSetUrl = (real: InstanceLock): InstanceLock => ({
+    release: () => real.release(),
+    setUrl: () => {
+      throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+    },
+  });
+  const listening = async (url: string) => {
+    try {
+      return (await fetch(`${url}/api/v1/openapi.json`)).status === 200;
+    } catch {
+      return false;
+    }
+  };
+
+  it('keeps running, holding the lock, when the URL file cannot be written', async () => {
+    const { io, out, err } = outputs();
+    const signals = new EventEmitter();
+    const exits: number[] = [];
+    const code = await runDemo({ noBrowser: true, port: 0 }, io, {
+      acquireLock: (dataDir) => {
+        const real = acquireInstanceLock(dataDir);
+        return real === undefined ? undefined : failingSetUrl(real);
+      },
+      signals,
+      exit: (value) => exits.push(value),
+    });
+    expect(code).toBe(0);
+    const url = /in ascolto su (http:\/\/\S+)/.exec(out.join('\n'))?.[1] ?? '';
+    try {
+      expect(err.join('\n')).toContain('Attenzione');
+      expect(await listening(url)).toBe(true);
+      // Listening AND locked: a second starter must not get the lock.
+      expect(acquireInstanceLock(join(dir, 'nbwms-dati'))).toBeUndefined();
+    } finally {
+      signals.emit('SIGTERM', 'SIGTERM');
+      await waitFor(async () => (exits.length > 0 ? true : undefined), 10_000);
+    }
+    expect(await listening(url)).toBe(false);
+  });
+
+  it('closes the server and frees the lock when a step after listen fails', async () => {
+    const { io, out } = outputs();
+    let url = '';
+    io.stdout = (line) => {
+      out.push(line);
+      const found = /in ascolto su (http:\/\/\S+)/.exec(line)?.[1];
+      if (found !== undefined) {
+        url = found;
+        throw new Error('stdout closed');
+      }
+    };
+    await expect(
+      runDemo({ noBrowser: true, port: 0 }, io, {
+        signals: new EventEmitter(),
+        exit: () => undefined,
+      }),
+    ).rejects.toThrow('stdout closed');
+    expect(url).not.toBe('');
+    expect(await listening(url)).toBe(false);
+    const lock = acquireInstanceLock(join(dir, 'nbwms-dati'));
+    expect(lock).toBeDefined();
+    lock?.release();
+  });
+
+  it('explains a data folder whose lock file cannot be opened', async () => {
+    const { io } = outputs();
+    // A directory where the lock file should be: SQLite cannot open it, and it is not "busy".
+    mkdirSync(join(dir, 'nbwms-dati', 'nbwms.lock.sqlite'), { recursive: true });
+    const failure = await runDemo({ noBrowser: true, port: 0 }, io, {
+      signals: new EventEmitter(),
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(StartupError);
+    expect((failure as Error).message).toContain('Documenti');
+    expect((failure as Error).message).not.toContain('unable to open database file');
   });
 });
 

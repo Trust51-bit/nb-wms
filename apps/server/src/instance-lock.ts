@@ -64,9 +64,17 @@ function tryLock(dataDir: string): DatabaseSync | undefined {
   }
 }
 
+function forget(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // an unremovable stale file is ignored: readers verify the address with a probe anyway
+  }
+}
+
 function ownedLock(dataDir: string, db: DatabaseSync): InstanceLock {
   const urlPath = join(dataDir, URL_FILE_NAME);
-  rmSync(urlPath, { force: true }); // an address left by a dead owner must not be trusted
+  forget(urlPath); // an address left by a dead owner must not be trusted
   let closed = false;
   return {
     setUrl: (url) => {
@@ -77,8 +85,13 @@ function ownedLock(dataDir: string, db: DatabaseSync): InstanceLock {
     release: () => {
       if (closed) return;
       closed = true;
-      rmSync(urlPath, { force: true });
-      db.close();
+      try {
+        rmSync(urlPath, { force: true });
+      } catch {
+        // a locked URL file must not keep the OS lock: it is only a hint, the lock is the truth
+      } finally {
+        db.close();
+      }
     },
   };
 }

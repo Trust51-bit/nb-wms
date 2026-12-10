@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { type DB, SYSTEM_USER_EMAIL } from '@nbwms/db';
 import { type Actor, DomainError, roleHoldsScope, SCOPES, type Scope } from '@nbwms/shared';
 import type { Kysely } from 'kysely';
-import { resolveSession, SESSION_COOKIE } from './sessions.js';
+import { resolveSession } from './sessions.js';
 
 // Integration tokens (design §Obiettivi 7, CONTEXT §5.6): `nbw_` + 32 random bytes in
 // base64url, stored only as their SHA-256 hex digest. The clear token is returned once.
@@ -212,10 +212,11 @@ export type CredentialHeaders = {
 export async function authenticateRequest(
   db: Kysely<DB>,
   headers: CredentialHeaders,
+  cookieName: string,
   now = new Date(),
 ): Promise<Actor> {
   if (headers.authorization !== undefined) return authenticate(db, headers.authorization, now);
-  const token = sessionTokenOf(headers.cookie);
+  const token = sessionTokenOf(headers.cookie, cookieName);
   if (token !== undefined) {
     const actor = await resolveSession(db, token, now);
     if (actor !== null) return actor;
@@ -223,12 +224,15 @@ export async function authenticateRequest(
   throw unauthenticated();
 }
 
-/** The value of the session cookie in a Cookie header, if present. */
-export function sessionTokenOf(cookieHeader: string | undefined): string | undefined {
+/** The value of the cookie called `cookieName` in a Cookie header, if present. */
+export function sessionTokenOf(
+  cookieHeader: string | undefined,
+  cookieName: string,
+): string | undefined {
   if (cookieHeader === undefined) return undefined;
   for (const part of cookieHeader.split(';')) {
     const [name, ...rest] = part.trim().split('=');
-    if (name === SESSION_COOKIE) return rest.join('=') || undefined;
+    if (name === cookieName) return rest.join('=') || undefined;
   }
   return undefined;
 }

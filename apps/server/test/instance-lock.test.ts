@@ -156,4 +156,15 @@ describe('instance lock (OS-level, separate processes)', () => {
     writeFileSync(join(dataDir, URL_FILE_NAME), 'http://127.0.0.1:8420');
     expect(readOwnerUrl(dataDir)).toBe('http://127.0.0.1:8420');
   });
+
+  it('releases the OS lock even when the URL file cannot be removed', () => {
+    const lock = acquireInstanceLock(dataDir);
+    expect(lock).toBeDefined();
+    // A non-empty directory in place of the URL file makes rmSync throw.
+    mkdirSync(join(dataDir, URL_FILE_NAME, 'dentro'), { recursive: true });
+    expect(() => lock?.release()).not.toThrow();
+    const again = acquireInstanceLock(dataDir);
+    expect(again).toBeDefined();
+    again?.release();
+  });
 });

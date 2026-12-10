@@ -269,6 +269,28 @@ describe('hardening: closed output (attack-3 I-1)', () => {
   });
 });
 
+describe('nightly jobs: sessions', () => {
+  it('runs the session purge even when the other jobs fail, and reports its own failure', async () => {
+    const err: string[] = [];
+    const io = { stdout: () => {}, stderr: (m: string) => err.push(m) } as unknown as CliIo;
+    let purged = 0;
+    await runNightlyJobs({} as never, io, {
+      verify: async () => {
+        throw new Error('saldi rotti');
+      },
+      purge: async () => {
+        throw new Error('pulizia rotta');
+      },
+      purgeSessions: async () => {
+        purged += 1;
+        throw new Error('sessioni rotte');
+      },
+    });
+    expect(purged).toBe(1);
+    expect(err.join('\n')).toContain('sessioni rotte');
+  });
+});
+
 describe('nightly jobs', () => {
   const db = {} as never;
   const makeIo = () => {

@@ -6,7 +6,8 @@ import { ok } from './read.js';
 
 // System status (`wms:read`); the database path is shown only to `wms:admin` holders.
 
-export const SERVER_VERSION = '0.0.0';
+/** Must equal the root package.json version (a test enforces it): it is a constant so the single-file bundle needs no file read. */
+export const SERVER_VERSION = '0.1.0';
 
 export type SystemDeps = RouteDeps & { dbPath: string; now: () => Date };
 

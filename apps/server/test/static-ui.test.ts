@@ -56,6 +56,14 @@ describe('static UI', () => {
     }
   });
 
+  it('forbids framing the interface', async () => {
+    for (const url of ['/', '/giacenze']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.headers['x-frame-options']).toBe('DENY');
+      expect(res.headers['content-security-policy']).toBe("frame-ancestors 'none'");
+    }
+  });
+
   it('serves hashed assets as immutable', async () => {
     const res = await get('/assets/app-abc123.js');
     expect(res.statusCode).toBe(200);

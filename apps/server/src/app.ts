@@ -16,7 +16,14 @@ import { registerReadRoutes } from './routes/read.js';
 import { registerSessionRoutes } from './routes/session.js';
 import { registerSystemRoutes } from './routes/system.js';
 import { registerTokenRoutes } from './routes/tokens.js';
+import { sessionCookieName } from './sessions.js';
 import { registerStaticUi, type UiAssets } from './static-ui.js';
+
+/** The port the server really listens on (it may differ from the configured one, e.g. port 0). */
+function listeningPort(app: FastifyInstance, configured: number): number {
+  const address = app.server.address();
+  return typeof address === 'object' && address !== null ? address.port : configured;
+}
 
 /** ImportLocationsCsv carries the whole CSV in the JSON body. */
 export const BODY_LIMIT_BYTES = 5 * 1024 * 1024;
@@ -82,10 +89,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerOpenApiRoute(app);
   const now = deps.now ?? (() => new Date());
   const routeDeps = routeDepsOf(deps, app.log);
-  registerSessionRoutes(app, { db: deps.db, now });
+  const cookieName = () => sessionCookieName(listeningPort(app, deps.config.port));
+  registerSessionRoutes(app, { db: deps.db, now, cookieName });
   app.register(async (api) => {
     api.addHook('onRequest', async (request) => {
-      request.actor = await authenticateRequest(deps.db, request.headers, now());
+      request.actor = await authenticateRequest(deps.db, request.headers, cookieName(), now());
     });
     registerReadRoutes(api, routeDeps);
     registerCommandRoutes(api, routeDeps);

@@ -6,7 +6,13 @@ import type { Kysely } from 'kysely';
 // Browser sessions: 32 random bytes in base64url as the cookie value, stored only as a
 // SHA-256 hex digest. Lifetime 8 h, sliding: renewed on use, at most once per minute.
 
-export const SESSION_COOKIE = 'nbwms_sessione';
+const SESSION_COOKIE_BASE = 'nbwms_sessione';
+
+/**
+ * Cookies ignore ports, so two copies on different ports of 127.0.0.1 would overwrite each
+ * other's session: the name carries the port the server really listens on.
+ */
+export const sessionCookieName = (port: number): string => `${SESSION_COOKIE_BASE}_${port}`;
 export const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const RENEW_AFTER_MS = 60 * 1000;
 const TOKEN_BYTES = 32;
@@ -72,4 +78,14 @@ export async function revokeSession(
     .where('hash_token', '=', hashOf(token))
     .where('revocato_il', 'is', null)
     .execute();
+}
+
+/** Expired sessions are kept this long (diagnostics) before the nightly purge removes them. */
+export const EXPIRED_SESSION_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+/** Deletes the sessions that expired more than a day ago; returns how many rows went. */
+export async function purgeExpiredSessions(db: Kysely<DB>, now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - EXPIRED_SESSION_RETENTION_MS).toISOString();
+  const result = await db.deleteFrom('SESSIONE').where('scade_il', '<', cutoff).executeTakeFirst();
+  return Number(result.numDeletedRows);
 }

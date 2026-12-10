@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { hashPassword } from '../src/passwords.js';
+import { purgeExpiredSessions } from '../src/sessions.js';
 import { bearer, createTestContext, type TestContext, tokenWith } from './helpers.js';
 
 const PASSWORD = 'password-di-prova';
@@ -101,10 +102,39 @@ describe('login and session', () => {
     await addUser('a@esempio.it', 'consultazione');
     const res = await login('a@esempio.it', PASSWORD);
     const line = String(res.headers['set-cookie']);
-    expect(line).toMatch(/^nbwms_sessione=[A-Za-z0-9_-]{43};/);
+    expect(line).toMatch(new RegExp(`^nbwms_sessione_${ctx.config.port}=[A-Za-z0-9_-]{43};`));
     expect(line).toContain('HttpOnly');
     expect(line).toContain('SameSite=Strict');
     expect(line).toContain('Path=/');
+  });
+
+  it('a cookie named for another port is not a session of this server', async () => {
+    await addUser('a@esempio.it', 'consultazione');
+    const cookie = cookieOf(await login('a@esempio.it', PASSWORD));
+    const foreign = cookie.replace(`_${ctx.config.port}=`, `_${ctx.config.port + 1}=`);
+    expect((await getSession(foreign)).statusCode).toBe(401);
+    expect((await getSession(cookie)).statusCode).toBe(200);
+  });
+
+  it('names the cookie after the port the server really listens on', async () => {
+    await addUser('a@esempio.it', 'consultazione');
+    const listening = buildApp({
+      db: ctx.db,
+      config: { ...ctx.config, port: 0 },
+      now: () => clock,
+    });
+    try {
+      const base = await listening.listen({ host: '127.0.0.1', port: 0 });
+      const realPort = new URL(base).port;
+      const res = await fetch(`${base}/api/v1/sessione`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ utente: 'a@esempio.it', password: PASSWORD }),
+      });
+      expect(res.headers.get('set-cookie')).toMatch(new RegExp(`^nbwms_sessione_${realPort}=`));
+    } finally {
+      await listening.close();
+    }
   });
 
   it('unknown user and wrong password are indistinguishable', async () => {
@@ -355,5 +385,34 @@ describe('audit origin', () => {
     const { token } = await tokenWith(ctx.db, ['wms:admin']);
     expect((await create(bearer(token), 'Z-02')).statusCode).toBe(200);
     expect(await originOf()).toBe('api');
+  });
+});
+
+describe('purgeExpiredSessions', () => {
+  it('deletes sessions expired more than a day ago and keeps the rest', async () => {
+    const userId = await addUser('a@esempio.it', 'consultazione');
+    const rows = [
+      ['vecchia', new Date(T0.getTime() - 25 * HOUR)],
+      ['di-poco', new Date(T0.getTime() - 23 * HOUR)],
+      ['viva', new Date(T0.getTime() + HOUR)],
+    ] as const;
+    for (const [hash, expiry] of rows) {
+      await ctx.db
+        .insertInto('SESSIONE')
+        .values({
+          hash_token: hash,
+          id_utente: userId,
+          creato_il: T0.toISOString(),
+          scade_il: expiry.toISOString(),
+        })
+        .execute();
+    }
+    expect(await purgeExpiredSessions(ctx.db, T0)).toBe(1);
+    const left = await ctx.db
+      .selectFrom('SESSIONE')
+      .select('hash_token')
+      .orderBy('hash_token')
+      .execute();
+    expect(left.map((row) => row.hash_token)).toEqual(['di-poco', 'viva']);
   });
 });

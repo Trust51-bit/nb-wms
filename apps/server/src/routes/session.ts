@@ -5,7 +5,7 @@ import { type Kysely, sql } from 'kysely';
 import { sessionTokenOf } from '../auth.js';
 import { parseOrThrow } from '../errors.js';
 import { hashPassword, verifyPassword } from '../passwords.js';
-import { createSession, resolveSession, revokeSession, SESSION_COOKIE } from '../sessions.js';
+import { createSession, resolveSession, revokeSession } from '../sessions.js';
 
 // Human login: POST creates a cookie session, GET reads it, DELETE ends it. These routes sit
 // outside the API auth hook (login needs no credentials) but behind the origin guard.
@@ -26,7 +26,12 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Obbligatoria').max(MAX_PASSWORD_LENGTH),
 });
 
-type SessionDeps = { db: Kysely<DB>; now: () => Date };
+type SessionDeps = {
+  db: Kysely<DB>;
+  now: () => Date;
+  /** Name of this server's session cookie (it carries the listening port). */
+  cookieName: () => string;
+};
 
 export type SessionUser = {
   id: number;
@@ -37,27 +42,27 @@ export type SessionUser = {
 };
 
 export function registerSessionRoutes(app: FastifyInstance, deps: SessionDeps): void {
-  const { db, now } = deps;
+  const { db, now, cookieName } = deps;
 
   app.post('/api/v1/sessione', async (request, reply) => {
     const input = parseOrThrow(loginSchema, request.body);
     const user = await authenticateUser(db, input.utente, input.password, now());
     const session = await createSession(db, user.id, now());
-    setSessionCookie(request, reply, session.token);
+    setSessionCookie(request, reply, cookieName(), session.token);
     return { ok: true, dati: { utente: user } };
   });
 
   app.get('/api/v1/sessione', async (request) => {
-    const token = sessionTokenOf(request.headers.cookie);
+    const token = sessionTokenOf(request.headers.cookie, cookieName());
     const actor = token === undefined ? null : await resolveSession(db, token, now());
     if (actor === null) throw invalidSession();
     return { ok: true, dati: { utente: await loadUser(db, actor.userId) } };
   });
 
   app.delete('/api/v1/sessione', async (request, reply) => {
-    const token = sessionTokenOf(request.headers.cookie);
+    const token = sessionTokenOf(request.headers.cookie, cookieName());
     if (token !== undefined) await revokeSession(db, token, now());
-    setSessionCookie(request, reply, '', true);
+    setSessionCookie(request, reply, cookieName(), '', true);
     return { ok: true, dati: null };
   });
 }
@@ -69,6 +74,7 @@ function invalidSession(): DomainError {
 function setSessionCookie(
   request: FastifyRequest,
   reply: FastifyReply,
+  name: string,
   value: string,
   clear = false,
 ): void {
@@ -77,7 +83,7 @@ function setSessionCookie(
   const attributes = ['HttpOnly', 'SameSite=Strict', 'Path=/'];
   if (clear) attributes.push('Max-Age=0');
   if (request.protocol === 'https') attributes.push('Secure');
-  reply.header('Set-Cookie', `${SESSION_COOKIE}=${value}; ${attributes.join('; ')}`);
+  reply.header('Set-Cookie', `${name}=${value}; ${attributes.join('; ')}`);
 }
 
 async function loadUser(db: Kysely<DB>, userId: number): Promise<SessionUser> {

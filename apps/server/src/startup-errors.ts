@@ -12,17 +12,27 @@ export class StartupError extends Error {
   }
 }
 
-export type StartupContext = { dbPath: string; host?: string; port?: number };
+/** `modalita: 'demo'` selects the advice that fits `nbwms demo` (no backups, no NBWMS_* variables). */
+export type StartupContext = {
+  dbPath: string;
+  host?: string;
+  port?: number;
+  modalita?: 'demo';
+};
 
 type SystemError = Error & { code?: string; syscall?: string };
 
-const DB_MESSAGES: Readonly<Record<string, (path: string) => string>> = {
+type DbMessage = (path: string, context: StartupContext) => string;
+
+const DB_MESSAGES: Readonly<Record<string, DbMessage>> = {
   SQLITE_CANTOPEN: (path) =>
     `Impossibile aprire il database ${path}: controlla che sia un file (non una cartella) e di avere i permessi di lettura e scrittura sulla sua cartella.`,
   SQLITE_NOTADB: (path) =>
     `Il file ${path} non è un database di NB WMS (non è un database SQLite): controlla il percorso.`,
-  SQLITE_CORRUPT: (path) =>
-    `Il database ${path} è danneggiato: ripristinalo da una copia di sicurezza.`,
+  SQLITE_CORRUPT: (path, context) =>
+    context.modalita === 'demo'
+      ? `Il database ${path} è danneggiato: chiudi il programma e cancella la cartella nbwms-dati; al prossimo avvio la demo si ricrea da sola.`
+      : `Il database ${path} è danneggiato: ripristinalo da una copia di sicurezza.`,
   SQLITE_READONLY: (path) =>
     `Il database ${path} è in sola lettura: servono i permessi di scrittura sul file e sulla sua cartella.`,
   SQLITE_FULL: (path) => `Disco pieno: impossibile scrivere il database ${path}.`,
@@ -56,14 +66,15 @@ function causeChain(error: unknown): unknown[] {
 function describeNetwork(error: SystemError, context: StartupContext): string | undefined {
   const host = context.host ?? '(indirizzo)';
   const port = context.port ?? 0;
+  const choosePort = context.modalita === 'demo' ? '--porta' : 'NBWMS_PORT';
   if (error.syscall === 'getaddrinfo') {
     return `L’indirizzo di ascolto "${host}" non è valido o non è raggiungibile: controlla NBWMS_HOST.`;
   }
   switch (error.code) {
     case 'EADDRINUSE':
-      return `La porta ${port} è già in uso su ${host}: un altro programma (o un’altra copia di NB WMS) è già in ascolto. Scegli un’altra porta con NBWMS_PORT.`;
+      return `La porta ${port} è già in uso su ${host}: un altro programma (o un’altra copia di NB WMS) è già in ascolto. Scegli un’altra porta con ${choosePort}.`;
     case 'EACCES':
-      return `Permesso negato per la porta ${port} su ${host}: le porte basse richiedono privilegi speciali. Scegli un’altra porta con NBWMS_PORT.`;
+      return `Permesso negato per la porta ${port} su ${host}: le porte basse richiedono privilegi speciali. Scegli un’altra porta con ${choosePort}.`;
     case 'EADDRNOTAVAIL':
       return `L’indirizzo ${host} non è disponibile su questo computer: controlla NBWMS_HOST.`;
     default:
@@ -72,7 +83,7 @@ function describeNetwork(error: SystemError, context: StartupContext): string | 
 }
 
 function describeOne(error: unknown, context: StartupContext): string | undefined {
-  if (error instanceof DbError) return DB_MESSAGES[error.code]?.(context.dbPath);
+  if (error instanceof DbError) return DB_MESSAGES[error.code]?.(context.dbPath, context);
   const system = error as SystemError;
   if (system.syscall === 'uv_cwd') return 'La cartella di lavoro corrente non esiste più.';
   if (system.syscall !== undefined && NETWORK_SYSCALLS.has(system.syscall)) {
