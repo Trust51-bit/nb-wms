@@ -554,6 +554,15 @@ export interface SEDE {
   indirizzo: string | null;
 }
 
+export interface SESSIONE {
+  id_sessione: Generated<number>;
+  hash_token: string;
+  id_utente: number;
+  creato_il: Generated<string>;
+  scade_il: string;
+  revocato_il: string | null;
+}
+
 export interface SESSIONE_INVENTARIO {
   id_sessione: Generated<number>;
   codice: string;
@@ -787,6 +796,7 @@ export interface DB {
   RUOLO: RUOLO;
   SALDO_STOCK: SALDO_STOCK;
   SEDE: SEDE;
+  SESSIONE: SESSIONE;
   SESSIONE_INVENTARIO: SESSIONE_INVENTARIO;
   SPEDIZIONE_USCITA: SPEDIZIONE_USCITA;
   STAMPANTE_ETICHETTE: STAMPANTE_ETICHETTE;

@@ -9,11 +9,13 @@ export {
   type ErrorCode,
 } from './errors.js';
 export {
+  ADMIN_READ,
   COMMAND_PERMISSIONS,
   type CommandName,
   canExecute,
   ROLES,
   type Role,
+  roleHoldsScope,
   SCOPES,
   type Scope,
 } from './permissions.js';

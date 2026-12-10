@@ -1,7 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { type DB, SYSTEM_USER_EMAIL } from '@nbwms/db';
-import { type Actor, DomainError, SCOPES, type Scope } from '@nbwms/shared';
+import { type Actor, DomainError, roleHoldsScope, SCOPES, type Scope } from '@nbwms/shared';
 import type { Kysely } from 'kysely';
+import { resolveSession, SESSION_COOKIE } from './sessions.js';
 
 // Integration tokens (design §Obiettivi 7, CONTEXT §5.6): `nbw_` + 32 random bytes in
 // base64url, stored only as their SHA-256 hex digest. The clear token is returned once.
@@ -159,15 +160,48 @@ export async function systemUserId(db: Kysely<DB>): Promise<number> {
 }
 
 /**
- * Throws NON_AUTORIZZATO unless the actor holds the scope. Non-integration actors pass
- * because M1 has no human HTTP sessions (only tokens reach the API); this must change with
- * the M2 login, where users are checked by role.
+ * Throws NON_AUTORIZZATO unless the actor holds the scope. Integration tokens are checked
+ * against their scopes; users by role (`roleHoldsScope`); the system actor always passes.
  */
 export function requireScope(actor: Actor, scope: Scope): void {
-  if (actor.kind !== 'integrazione' || actor.scopes?.includes(scope)) return;
-  throw new DomainError('NON_AUTORIZZATO', 'Il token non ha i permessi per questa operazione.', {
+  if (actor.kind === 'sistema') return;
+  if (actor.kind === 'integrazione' && actor.scopes?.includes(scope)) return;
+  if (actor.kind === 'utente' && roleHoldsScope(actor.role, scope)) return;
+  const subject = actor.kind === 'integrazione' ? 'Il token non ha' : 'Il tuo ruolo non ha';
+  throw new DomainError('NON_AUTORIZZATO', `${subject} i permessi per questa operazione.`, {
     details: { ambito: scope },
   });
+}
+
+/** Request headers that can carry credentials. */
+export type CredentialHeaders = {
+  authorization?: string | undefined;
+  cookie?: string | undefined;
+};
+
+/** Bearer token first, otherwise the session cookie, otherwise NON_AUTENTICATO. */
+export async function authenticateRequest(
+  db: Kysely<DB>,
+  headers: CredentialHeaders,
+  now = new Date(),
+): Promise<Actor> {
+  if (headers.authorization !== undefined) return authenticate(db, headers.authorization, now);
+  const token = sessionTokenOf(headers.cookie);
+  if (token !== undefined) {
+    const actor = await resolveSession(db, token, now);
+    if (actor !== null) return actor;
+  }
+  throw unauthenticated();
+}
+
+/** The value of the session cookie in a Cookie header, if present. */
+export function sessionTokenOf(cookieHeader: string | undefined): string | undefined {
+  if (cookieHeader === undefined) return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === SESSION_COOKIE) return rest.join('=') || undefined;
+  }
+  return undefined;
 }
 
 export function isScope(value: string): value is Scope {

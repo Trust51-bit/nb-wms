@@ -63,3 +63,19 @@ export function canExecute(actor: Actor, command: CommandName): boolean {
   if (actor.kind === 'integrazione') return actor.scopes?.includes(permission.scope) ?? false;
   return actor.role !== undefined && permission.roles.includes(actor.role);
 }
+
+/** Scope of administrator-only read endpoints (integration tokens, system status). */
+export const ADMIN_READ = 'wms:admin' as const satisfies Scope;
+
+/**
+ * Whether a user role may use `scope`: read for everyone, admin for the administrator only,
+ * any other scope when the role may run at least one command that needs it.
+ */
+export function roleHoldsScope(role: Role | undefined, scope: Scope): boolean {
+  if (role === undefined) return false;
+  if (scope === 'wms:read') return true;
+  if (scope === 'wms:admin') return role === 'amministratore';
+  return Object.values(COMMAND_PERMISSIONS).some(
+    (permission) => permission.scope === scope && permission.roles.includes(role),
+  );
+}

@@ -3,7 +3,7 @@ import type { DB } from '@nbwms/db';
 import { DomainError } from '@nbwms/shared';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply } from 'fastify';
 import type { Kysely } from 'kysely';
-import { authenticate } from './auth.js';
+import { authenticateRequest } from './auth.js';
 import type { ServerConfig } from './config.js';
 import type { RouteDeps } from './context.js';
 import { errorBody, frameworkBody, handleError } from './errors.js';
@@ -11,6 +11,7 @@ import { registerCommandRoutes } from './routes/commands.js';
 import { registerMasterDataRoutes } from './routes/master-data.js';
 import { registerOpenApiRoute } from './routes/openapi.js';
 import { registerReadRoutes } from './routes/read.js';
+import { registerSessionRoutes } from './routes/session.js';
 
 /** ImportLocationsCsv carries the whole CSV in the JSON body. */
 export const BODY_LIMIT_BYTES = 5 * 1024 * 1024;
@@ -29,6 +30,8 @@ export type AppDeps = {
   logStream?: NodeJS.WritableStream;
   /** Throws when the database file was deleted or replaced: every request is then refused. */
   assertDatabaseIntact?: () => void;
+  /** Clock for sessions and the login lockout; tests inject a fake one. */
+  now?: () => Date;
 };
 
 /** Headers that must never reach the log. */
@@ -70,10 +73,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     app.addHook('onRequest', async () => assertDatabaseIntact());
   app.addHook('onRequest', originGuard(deps.config.allowedOrigins));
   registerOpenApiRoute(app);
+  const now = deps.now ?? (() => new Date());
   const routeDeps = routeDepsOf(deps, app.log);
+  registerSessionRoutes(app, { db: deps.db, now });
   app.register(async (api) => {
     api.addHook('onRequest', async (request) => {
-      request.actor = await authenticate(deps.db, request.headers.authorization);
+      request.actor = await authenticateRequest(deps.db, request.headers, now());
     });
     registerReadRoutes(api, routeDeps);
     registerCommandRoutes(api, routeDeps);
@@ -82,12 +87,18 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   return app;
 }
 
-/** CONTEXT §5.6: a browser Origin must be allowed; no Origin (server to server) passes. */
+/**
+ * CONTEXT §5.6: a browser Origin must be allowed or equal to the host being served
+ * (`http://<Host>`, the same-origin UI); no Origin (server to server) passes.
+ */
 function originGuard(allowedOrigins: readonly string[]) {
   const allowed = new Set(allowedOrigins);
-  return async (request: { headers: { origin?: string | undefined } }) => {
-    const origin = request.headers.origin;
+  return async (request: {
+    headers: { origin?: string | undefined; host?: string | undefined };
+  }) => {
+    const { origin, host } = request.headers;
     if (origin === undefined || allowed.has(origin)) return;
+    if (host !== undefined && origin === `http://${host}`) return;
     throw new DomainError('NON_AUTORIZZATO', 'Origine della richiesta non ammessa.');
   };
 }
