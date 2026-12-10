@@ -23,3 +23,9 @@ Formato: per milestone, voci in italiano semplice.
 - Avvisi in tempo reale al CRM a ogni variazione di giacenza, firmati, con nuovi tentativi per 24 ore e anomalia se non consegnati.
 - Verifica notturna dei saldi contro il registro dei movimenti: eventuali differenze diventano anomalie e non vengono mai corrette in silenzio.
 - Guida per chi sviluppa il CRM in `docs/api/CRM.md`.
+
+## Demo eseguibile con interfaccia
+
+- Eseguibili con doppio clic per Windows, macOS (Apple Silicon e Intel) e Linux: contengono server, interfaccia e database demo, senza installare nulla. La CI li costruisce e li prova su ogni sistema (avvio, accesso, cruscotto).
+- Script di riserva `avvia.bat`, `avvia.command`, `avvia.sh` per chi ha Node 26.15 o successivo.
+- README in italiano con i passaggi per superare gli avvisi di macOS e di Windows.
