@@ -16,6 +16,7 @@ import { registerReadRoutes } from './routes/read.js';
 import { registerSessionRoutes } from './routes/session.js';
 import { registerSystemRoutes } from './routes/system.js';
 import { registerTokenRoutes } from './routes/tokens.js';
+import { registerStaticUi, type UiAssets } from './static-ui.js';
 
 /** ImportLocationsCsv carries the whole CSV in the JSON body. */
 export const BODY_LIMIT_BYTES = 5 * 1024 * 1024;
@@ -36,6 +37,8 @@ export type AppDeps = {
   assertDatabaseIntact?: () => void;
   /** Clock for sessions and the login lockout; tests inject a fake one. */
   now?: () => Date;
+  /** Built web interface to serve from the same origin (the demo command). */
+  uiAssets?: UiAssets;
 };
 
 /** Headers that must never reach the log. */
@@ -92,6 +95,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerSystemRoutes(api, { ...routeDeps, dbPath: deps.config.dbPath, now });
     registerTokenRoutes(api, routeDeps);
   });
+  if (deps.uiAssets !== undefined) registerStaticUi(app, deps.uiAssets);
   return app;
 }
 

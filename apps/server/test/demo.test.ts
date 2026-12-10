@@ -1,0 +1,172 @@
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { migrateToLatest, openDatabase } from '@nbwms/db';
+import { seedDemo } from '@nbwms/domain';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { loadConfig } from '../src/config.js';
+import { acquireInstanceLock, pickPort, resolveDataDir } from '../src/demo.js';
+import { hashPassword, verifyPassword } from '../src/passwords.js';
+import { makeTempDir, removeDir, spawnBin, TEST_TIMEOUT_MS, waitFor } from './bin-helpers.js';
+
+let dir: string;
+beforeEach(() => {
+  dir = makeTempDir('nbwms-demo-');
+});
+afterEach(() => {
+  try {
+    chmodSync(join(dir, 'ro'), 0o700);
+  } catch {}
+  removeDir(dir);
+});
+
+describe('resolveDataDir', () => {
+  it('uses <exeDir>/nbwms-dati when writable', () => {
+    expect(resolveDataDir(dir)).toBe(join(dir, 'nbwms-dati'));
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'falls back to user data dir when exe dir is read-only',
+    () => {
+      const ro = join(dir, 'ro');
+      mkdirSync(ro);
+      chmodSync(ro, 0o500);
+      const home = join(dir, 'home');
+      const result = resolveDataDir(ro, 'darwin', {}, home);
+      expect(result).toBe(join(home, 'Library', 'Application Support', 'NB-WMS'));
+    },
+  );
+
+  it('translocated path falls back', () => {
+    const home = join(dir, 'home');
+    const result = resolveDataDir(
+      '/private/var/folders/x/AppTranslocation/abc/d',
+      'darwin',
+      {},
+      home,
+    );
+    expect(result).toBe(join(home, 'Library', 'Application Support', 'NB-WMS'));
+  });
+
+  it('uses the platform conventions for the fallback', () => {
+    const t = '/x/AppTranslocation/y';
+    const appData = join(dir, 'roaming');
+    expect(resolveDataDir(t, 'win32', { APPDATA: appData }, 'h')).toBe(join(appData, 'NB-WMS'));
+    const xdg = join(dir, 'xdg');
+    expect(resolveDataDir(t, 'linux', { XDG_DATA_HOME: xdg }, '/home/u')).toBe(join(xdg, 'nb-wms'));
+    const home = join(dir, 'home');
+    expect(resolveDataDir(t, 'linux', {}, home)).toBe(join(home, '.local', 'share', 'nb-wms'));
+  });
+});
+
+describe('acquireInstanceLock', () => {
+  it('second demo instance reuses the running one', () => {
+    const first = acquireInstanceLock(dir);
+    if (!('release' in first)) throw new Error('expected the lock');
+    first.setUrl('http://127.0.0.1:8420');
+    const second = acquireInstanceLock(dir);
+    expect(second).toEqual({ runningUrl: 'http://127.0.0.1:8420' });
+    first.release();
+    const third = acquireInstanceLock(dir);
+    expect('release' in third).toBe(true);
+    if ('release' in third) third.release();
+  });
+
+  it('replaces a stale lock whose pid is not alive', () => {
+    writeFileSync(
+      join(dir, 'nbwms.lock'),
+      JSON.stringify({ pid: 2 ** 30, url: 'http://127.0.0.1:1' }),
+    );
+    const lock = acquireInstanceLock(dir);
+    expect('release' in lock).toBe(true);
+    if ('release' in lock) lock.release();
+  });
+});
+
+describe('pickPort', () => {
+  it('skips a busy port', async () => {
+    const busy = createServer();
+    await new Promise<void>((resolve) => busy.listen(0, '127.0.0.1', resolve));
+    const taken = (busy.address() as { port: number }).port;
+    try {
+      const picked = await pickPort(taken, 5);
+      expect(picked).toBeGreaterThan(taken);
+    } finally {
+      busy.close();
+    }
+  });
+});
+
+describe('demo database', () => {
+  it(
+    'demo users log in only on a demo database',
+    async () => {
+      const handle = openDatabase(':memory:');
+      await migrateToLatest(handle.db);
+      const app = buildApp({ db: handle.db, config: loadConfig(undefined, {}) });
+      const login = () =>
+        app.inject({
+          method: 'POST',
+          url: '/api/v1/sessione',
+          headers: { host: '127.0.0.1:8420' },
+          payload: { utente: 'admin@demo.nbwms', password: 'demo' },
+        });
+      try {
+        // Same users, marker removed: refused.
+        await seedDemo(handle.db, { hashPassword });
+        expect((await login()).statusCode).toBe(200);
+        await handle.db.deleteFrom('IMPOSTAZIONE').where('chiave', '=', 'demo.attivo').execute();
+        expect((await login()).statusCode).toBe(401);
+        expect(await verifyPassword('demo', 'x')).toBe(false);
+      } finally {
+        await app.close();
+        await handle.close();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe('nbwms demo command', () => {
+  it(
+    'demo command end-to-end',
+    async () => {
+      const uiDir = fileURLToPath(new URL('./fixtures/ui', import.meta.url));
+      const proc = spawnBin(['demo', '--no-browser', '--porta', '0'], {
+        ...process.env,
+        NBWMS_DEMO_DIR: dir,
+        NBWMS_UI_DIR: uiDir,
+      });
+      try {
+        const url = await waitFor(
+          async () => /in ascolto su (http:\/\/\S+)/.exec(proc.stdout())?.[1],
+          40_000,
+          () => `stdout:\n${proc.stdout()}\nstderr:\n${proc.stderr()}`,
+        );
+        expect(proc.stdout()).toContain('nbwms-dati');
+        expect(proc.stdout()).toContain('Ctrl+C');
+        const page = await fetch(`${url}/`);
+        expect(page.status).toBe(200);
+        const login = await fetch(`${url}/api/v1/sessione`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ utente: 'admin@demo.nbwms', password: 'demo' }),
+        });
+        expect(login.status).toBe(200);
+        const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+        const dash = await fetch(`${url}/api/v1/cruscotto`, { headers: { cookie } });
+        expect(dash.status).toBe(200);
+        const body = (await dash.json()) as { dati: { articoli_a_stock: number } };
+        expect(body.dati.articoli_a_stock).toBeGreaterThan(0);
+        if (process.platform === 'win32') return;
+        proc.child.kill('SIGTERM');
+        expect(await proc.waitExit()).toBe(0);
+      } finally {
+        await proc.kill();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});

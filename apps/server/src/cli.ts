@@ -16,6 +16,7 @@ import {
   tokenExpiryOf,
 } from './auth.js';
 import { ConfigError, DEFAULT_DB_PATH, loadConfig, type ServerConfig } from './config.js';
+import { runDemo } from './demo.js';
 import { assertWebhookSecret, OutboxWorker, purgeOutbox } from './outbox-worker.js';
 import { scheduleDaily } from './scheduler.js';
 import { startServer } from './server.js';
@@ -51,10 +52,13 @@ const USAGE = [
   '  nbwms token revoca <id> [--config file.json]',
   '  nbwms token elenco [--config file.json]',
   '  nbwms verifica-saldi [--config file.json]',
+  '  nbwms demo [--porta N] [--no-browser]',
   '  nbwms --help',
   '',
   'Il database è quello indicato da NBWMS_DB (o "dbPath" nel file di configurazione);',
   `se manca è ${DEFAULT_DB_PATH} nella cartella corrente. Solo "serve" crea un database nuovo.`,
+  '"demo" usa un proprio database di prova (nbwms-demo.sqlite nella cartella nbwms-dati), lo popola con dati',
+  'di esempio e apre l’interfaccia nel browser; la porta preferita è 8420.',
 ].join('\n');
 
 class UsageError extends Error {}
@@ -77,12 +81,13 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
   }
 }
 
-const OPTION_NAMES = ['config', 'nome', 'ambiti', 'scade'] as const;
+const OPTION_NAMES = ['config', 'nome', 'ambiti', 'scade', 'porta'] as const;
 
 type Parsed = {
   options: Partial<Record<(typeof OPTION_NAMES)[number], string>>;
   positionals: string[];
   help: boolean;
+  noBrowser: boolean;
 };
 
 function parseCommandLine(argv: readonly string[]): Parsed {
@@ -100,7 +105,12 @@ function parseCommandLine(argv: readonly string[]): Parsed {
     if (given.length > 1) throw new UsageError(`L’opzione --${name} è indicata più di una volta.`);
     options[name] = given[0] as string;
   }
-  return { options, positionals: parsed.positionals, help: parsed.values.help === true };
+  return {
+    options,
+    positionals: parsed.positionals,
+    help: parsed.values.help === true,
+    noBrowser: parsed.values['no-browser'] === true,
+  };
 }
 
 function parseRaw(argv: readonly string[]) {
@@ -112,6 +122,8 @@ function parseRaw(argv: readonly string[]) {
       nome: { type: 'string', multiple: true },
       ambiti: { type: 'string', multiple: true },
       scade: { type: 'string', multiple: true },
+      porta: { type: 'string', multiple: true },
+      'no-browser': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -134,6 +146,7 @@ function describeParseError(error: Error): string {
 type Command =
   | { kind: 'serve' }
   | { kind: 'verifica-saldi' }
+  | { kind: 'demo'; port?: number; noBrowser: boolean }
   | { kind: 'token-crea'; input: TokenInput }
   | { kind: 'token-revoca'; id: number }
   | { kind: 'token-elenco' };
@@ -144,6 +157,14 @@ function parseCommand(parsed: Parsed): Command {
   const expectNoMore = (extra: readonly string[]) => {
     if (extra.length > 0) throw new UsageError(`Argomenti inattesi: ${extra.join(' ')}`);
   };
+  if (command !== 'demo' && (parsed.options.porta !== undefined || parsed.noBrowser)) {
+    throw new UsageError('--porta e --no-browser valgono solo per "demo".');
+  }
+  if (command === 'demo') {
+    expectNoMore(parsed.positionals.slice(1));
+    const port = demoPort(parsed.options.porta);
+    return { kind: 'demo', noBrowser: parsed.noBrowser, ...(port === undefined ? {} : { port }) };
+  }
   if (command === 'serve') {
     expectNoMore(parsed.positionals.slice(1));
     return { kind: 'serve' };
@@ -174,6 +195,7 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<number> {
     return EXIT_OK;
   }
   const command = parseCommand(parsed);
+  if (command.kind === 'demo') return demo(command, io);
   const config = loadConfig(parsed.options.config, io.env);
   if (command.kind === 'serve') return serve(config, io);
   const code = await runDatabaseCommand(command, config, io);
@@ -185,7 +207,7 @@ async function dispatch(argv: readonly string[], io: CliIo): Promise<number> {
 }
 
 function runDatabaseCommand(
-  command: Exclude<Command, { kind: 'serve' }>,
+  command: Exclude<Command, { kind: 'serve' } | { kind: 'demo' }>,
   config: ServerConfig,
   io: CliIo,
 ): Promise<number> {
@@ -199,6 +221,24 @@ function runDatabaseCommand(
     case 'token-elenco':
       return withDb(config, (db) => listCommand(db, io));
   }
+}
+
+const MAX_PORT = 65_535;
+
+function demoPort(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const port = /^\d{1,5}$/.test(value) ? Number(value) : Number.NaN;
+  if (!(port >= 0 && port <= MAX_PORT)) {
+    throw new UsageError('--porta deve essere un numero intero tra 0 e 65535.');
+  }
+  return port;
+}
+
+function demo(command: Extract<Command, { kind: 'demo' }>, io: CliIo): Promise<number> {
+  return runDemo(
+    { noBrowser: command.noBrowser, ...(command.port === undefined ? {} : { port: command.port }) },
+    io,
+  );
 }
 
 type TokenInput = { nome: string; ambiti: Scope[]; scadeIl?: string };

@@ -19,6 +19,7 @@ export {
 export { ReverseMovement, type ReverseResult } from './commands/reverse.js';
 export { AdjustAuthorized, BlockStock, MoveStock, ReleaseStock } from './commands/stock.js';
 export { checkUncoveredReservations } from './commands/uncovered.js';
+export { DEMO_ACTIVE_KEY, DEMO_VERSION_KEY, type DemoDeps, seedDemo } from './demo/seed.js';
 export {
   type AuditInfo,
   assertCanExecute,

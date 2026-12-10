@@ -141,3 +141,37 @@ export async function waitFor<T>(
     await sleep(POLL_MS);
   }
 }
+
+export type BinProcess = ServeProcess;
+
+/** Spawns `nbwms <args>` and collects its output; the caller decides what to wait for. */
+export function spawnBin(args: string[], env: NodeJS.ProcessEnv): BinProcess {
+  const child = spawn(process.execPath, [BIN, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  let err = '';
+  child.stdout?.on('data', (chunk) => {
+    out += String(chunk);
+  });
+  child.stderr?.on('data', (chunk) => {
+    err += String(chunk);
+  });
+  return {
+    child,
+    base: '',
+    stdout: () => out,
+    stderr: () => err,
+    async waitExit(timeoutMs = EXIT_TIMEOUT_MS) {
+      const result = await Promise.race([
+        exited(child),
+        sleep(timeoutMs).then(() => 'timeout' as const),
+      ]);
+      if (result === 'timeout')
+        throw new Error(`non terminato in ${timeoutMs} ms. stderr:\n${err}`);
+      return result;
+    },
+    async kill() {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await exited(child);
+    },
+  };
+}

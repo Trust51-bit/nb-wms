@@ -4,6 +4,7 @@ import type { Kysely } from 'kysely';
 import { buildApp } from './app.js';
 import type { ServerConfig } from './config.js';
 import { type DatabaseWatch, watchDatabaseFile } from './db-watch.js';
+import type { UiAssets } from './static-ui.js';
 
 export type RunningServer = {
   readonly app: FastifyInstance;
@@ -23,6 +24,8 @@ export type StartOptions = {
   onDatabaseLost?: (message: string) => void;
   /** How often the database file is checked (ms); 0 disables the periodic check. */
   watchIntervalMs?: number;
+  /** Built web interface served next to the API. */
+  uiAssets?: UiAssets;
 };
 
 /** Opens and migrates the database, builds the app and listens on host:port. */
@@ -51,6 +54,7 @@ export async function startServer(
       logger: options.logger ?? true,
       assertDatabaseIntact: () => watching.assertIntact(),
       ...(options.logStream === undefined ? {} : { logStream: options.logStream }),
+      ...(options.uiAssets === undefined ? {} : { uiAssets: options.uiAssets }),
       ...(options.onCommitted === undefined ? {} : { onCommitted: options.onCommitted }),
     });
     application.current = app;
