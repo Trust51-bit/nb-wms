@@ -44,7 +44,8 @@ export function parseRoute(hash: string): Route {
   if (first === 'anagrafiche' && second !== undefined) {
     return { name: 'anagrafiche', params: { tipo: safeDecode(second) } };
   }
-  const simple = SIMPLE[first];
+  // Own keys only: `__proto__` and `constructor` must not resolve through the prototype chain.
+  const simple = Object.hasOwn(SIMPLE, first) ? SIMPLE[first] : undefined;
   if (simple !== undefined && second === undefined) return { name: simple, params: {} };
   return { name: 'non-trovata', params: {} };
 }

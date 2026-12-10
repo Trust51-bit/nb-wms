@@ -2,6 +2,12 @@
 
 export const testi = {
   app: { nome: 'NB WMS', sottotitolo: 'Gestione magazzino', caricamento: 'Caricamento…' },
+  erroreImprevisto: {
+    titolo: 'Si è verificato un errore imprevisto nell’interfaccia.',
+    suggerimento:
+      'I dati non sono stati toccati. Ricarica la pagina; se si ripete, chiudi e riapri il programma.',
+    ricarica: 'Ricarica la pagina',
+  },
   nav: {
     sezioni: {
       panoramica: 'Panoramica',

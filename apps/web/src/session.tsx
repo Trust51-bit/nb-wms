@@ -6,12 +6,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { api } from './api.js';
 import { useToast } from './components/Toast.js';
 import { navigate } from './router.js';
 import { testi } from './testi.js';
+import { throttled } from './throttle.js';
 
 export type SessionUser = {
   id: number;
@@ -64,6 +66,38 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setStato('attiva');
       })
       .catch(() => setStato('anonima'));
+  }, []);
+
+  // Another tab may have logged in as someone else (the cookie is shared): when this tab comes
+  // back to the foreground, ask the server who the session belongs to now.
+  const currentUserId = useRef<number | null>(null);
+  currentUserId.current = utente?.id ?? null;
+  useEffect(() => {
+    const recheck = throttled(() => {
+      api
+        .get<{ utente: SessionUser }>('/sessione', undefined, {
+          // Signed in here: a 401 means the session ended elsewhere, say so. Not signed in: stay quiet.
+          silent401: currentUserId.current === null,
+        })
+        .then((dati) => {
+          if (dati.utente.id === currentUserId.current) return;
+          api.newEpoch();
+          setUtente(dati.utente);
+          setAvviso(null);
+          setStato('attiva');
+          navigate('#/');
+        })
+        .catch(() => undefined); // offline or logged out: the next request reports it
+    });
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recheck();
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   const login = useCallback(async (nome: string, password: string) => {

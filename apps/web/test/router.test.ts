@@ -19,6 +19,12 @@ describe('router', () => {
     expect(parseRoute('#/anagrafiche')).toEqual({ name: 'non-trovata', params: {} });
   });
 
+  it('does not resolve names inherited from Object.prototype', () => {
+    for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(parseRoute(`#/${name}`)).toEqual({ name: 'non-trovata', params: {} });
+    }
+  });
+
   it('survives a malformed percent escape', () => {
     expect(parseRoute('#/anagrafiche/%E0%A4%A')).toEqual({
       name: 'anagrafiche',

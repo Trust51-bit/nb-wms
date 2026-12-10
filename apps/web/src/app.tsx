@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { Layout } from './components/Layout.js';
 import { Spinner } from './components/Spinner.js';
 import { ToastProvider } from './components/Toast.js';
@@ -52,10 +53,12 @@ function Gate() {
 
 export function App() {
   return (
-    <ToastProvider>
-      <SessionProvider>
-        <Gate />
-      </SessionProvider>
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <SessionProvider>
+          <Gate />
+        </SessionProvider>
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }
