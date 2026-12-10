@@ -80,6 +80,14 @@ describe('static UI', () => {
     }
   });
 
+  it('api 404 stays JSON with a query string or an encoded prefix', async () => {
+    for (const url of ['/api', '/api?x=1', '/api/', '/api/v1/x?y=2', '/%61pi/v1/x']) {
+      const res = await get(url);
+      expect(res.statusCode, url).toBe(404);
+      expect(res.headers['content-type'], url).toMatch(/json/);
+    }
+  });
+
   it('api 404 stays a JSON envelope', async () => {
     const res = await get('/api/v1/inesistente');
     expect(res.statusCode).toBe(404);

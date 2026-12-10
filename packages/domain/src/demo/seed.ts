@@ -26,6 +26,7 @@ import {
 // writer of MOVIMENTO_STOCK, so history cannot be back-dated from here.
 
 export const DEMO_VERSION_KEY = 'demo.versione';
+export const DEMO_REFERENCE_KEY = 'demo.data_riferimento';
 export const DEMO_ACTIVE_KEY = 'demo.attivo';
 const DEMO_VERSION = '1';
 
@@ -48,13 +49,35 @@ export async function seedDemo(
   now: Date = new Date(),
 ): Promise<{ creato: boolean }> {
   if (await hasMarker(db)) return { creato: false };
+  // Dates feed the idempotency fingerprints: keep the first run's reference date on a resume.
+  const reference = await referenceDate(db, now);
   const seeder = new Seeder(db, await systemActor(db));
-  await seeder.masterData(now);
+  await seeder.masterData(reference);
   const locations = await seeder.locations();
   await seeder.stock(locations);
   await seeder.reservations(locations);
-  await finish(db, deps, now);
+  await finish(db, deps, reference);
   return { creato: true };
+}
+
+async function referenceDate(db: Kysely<DB>, now: Date): Promise<Date> {
+  const stored = await db
+    .selectFrom('IMPOSTAZIONE')
+    .select('valore')
+    .where('chiave', '=', DEMO_REFERENCE_KEY)
+    .executeTakeFirst();
+  if (stored !== undefined) return new Date(JSON.parse(stored.valore) as string);
+  await db
+    .insertInto('IMPOSTAZIONE')
+    .values({
+      chiave: DEMO_REFERENCE_KEY,
+      valore: JSON.stringify(now.toISOString()),
+      descrizione: 'Data di riferimento dei dati demo',
+      modificato_il: now.toISOString(),
+    })
+    .onConflict((oc) => oc.column('chiave').doNothing())
+    .execute();
+  return now;
 }
 
 async function hasMarker(db: Kysely<DB>): Promise<boolean> {

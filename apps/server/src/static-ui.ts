@@ -10,7 +10,8 @@ export type UiAsset = { body: Buffer; type: string };
 export type UiAssets = { get(path: string): UiAsset | undefined };
 
 const INDEX = 'index.html';
-const API_PREFIX = '/api/';
+const API_SEGMENT = 'api';
+const API_PREFIX = 'api/';
 const ASSETS_PREFIX = 'assets/';
 const CACHE_IMMUTABLE = 'public, max-age=31536000, immutable';
 const CACHE_REVALIDATE = 'no-cache';
@@ -92,9 +93,10 @@ function safeAssetPath(url: string): string | undefined {
 
 export function registerStaticUi(app: FastifyInstance, assets: UiAssets): void {
   app.get('/*', (request, reply) => {
-    if (request.url.startsWith(API_PREFIX) || request.url === '/api') return reply.callNotFound();
     const path = safeAssetPath(request.url);
-    if (path === undefined) return reply.callNotFound();
+    if (path === undefined || path === API_SEGMENT || path.startsWith(API_PREFIX)) {
+      return reply.callNotFound(); // the API (and anything unsafe) never falls back to index.html
+    }
     const asset = assets.get(path === '' ? INDEX : path);
     const fallback =
       asset === undefined && !path.startsWith(ASSETS_PREFIX) ? assets.get(INDEX) : undefined;

@@ -93,6 +93,23 @@ describe('seedDemo', () => {
     expect(serials.length).toBe(5);
   });
 
+  it('resumes on a later day after an interruption without duplicates', async () => {
+    await seedDemo(handle.db, { hashPassword: fakeHash }, NOW);
+    const before = {
+      movimenti: await count('MOVIMENTO_STOCK'),
+      ordini: await count('ORDINE_CLIENTE'),
+    };
+    await handle.db
+      .deleteFrom('IMPOSTAZIONE')
+      .where('chiave', 'in', ['demo.attivo', 'demo.versione'])
+      .execute();
+    const later = new Date(NOW.getTime() + 3 * 86_400_000);
+    expect(await seedDemo(handle.db, { hashPassword: fakeHash }, later)).toEqual({ creato: true });
+    expect(await count('MOVIMENTO_STOCK')).toBe(before.movimenti);
+    expect(await count('ORDINE_CLIENTE')).toBe(before.ordini);
+    expect((await reconcileBalances(handle.db)).divergent).toEqual([]);
+  });
+
   it('writes the demo users and markers', async () => {
     await seedDemo(handle.db, { hashPassword: fakeHash }, NOW);
     const users = await handle.db
