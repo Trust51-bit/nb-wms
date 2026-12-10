@@ -1,0 +1,29 @@
+import { dashboardOf, listAnomalies } from '@nbwms/domain';
+import { z } from '@nbwms/shared';
+import type { FastifyInstance } from 'fastify';
+import { actorOf, type RouteDeps } from '../context.js';
+import { parseOrThrow } from '../errors.js';
+import { uiPage } from './paging.js';
+import { ok } from './read.js';
+
+// Home-screen numbers and the anomaly list; both need `wms:read`.
+
+const READ_SCOPE = 'wms:read';
+
+export const anomaliesQuery = z.strictObject({
+  stato: z.enum(['aperta', 'chiusa']).optional(),
+  tipo: z.string().trim().min(1).max(50).optional(),
+  ...uiPage,
+});
+
+export function registerDashboardRoutes(app: FastifyInstance, { db }: RouteDeps): void {
+  app.get('/api/v1/cruscotto', async (request) => {
+    actorOf(request, READ_SCOPE);
+    return ok(await dashboardOf(db));
+  });
+  app.get('/api/v1/anomalie', async (request) => {
+    actorOf(request, READ_SCOPE);
+    const { dopo, ...filters } = parseOrThrow(anomaliesQuery, request.query);
+    return ok(await listAnomalies(db, { ...filters, dopoId: dopo }));
+  });
+}

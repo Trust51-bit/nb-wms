@@ -8,10 +8,14 @@ import type { ServerConfig } from './config.js';
 import type { RouteDeps } from './context.js';
 import { errorBody, frameworkBody, handleError } from './errors.js';
 import { registerCommandRoutes } from './routes/commands.js';
+import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerMasterDataRoutes } from './routes/master-data.js';
+import { registerMasterDataReadRoutes } from './routes/master-data-read.js';
 import { registerOpenApiRoute } from './routes/openapi.js';
 import { registerReadRoutes } from './routes/read.js';
 import { registerSessionRoutes } from './routes/session.js';
+import { registerSystemRoutes } from './routes/system.js';
+import { registerTokenRoutes } from './routes/tokens.js';
 
 /** ImportLocationsCsv carries the whole CSV in the JSON body. */
 export const BODY_LIMIT_BYTES = 5 * 1024 * 1024;
@@ -83,6 +87,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerReadRoutes(api, routeDeps);
     registerCommandRoutes(api, routeDeps);
     registerMasterDataRoutes(api, routeDeps);
+    registerMasterDataReadRoutes(api, routeDeps);
+    registerDashboardRoutes(api, routeDeps);
+    registerSystemRoutes(api, { ...routeDeps, dbPath: deps.config.dbPath, now });
+    registerTokenRoutes(api, routeDeps);
   });
   return app;
 }

@@ -1,7 +1,9 @@
+import { CAUSALI, containsAny } from '@nbwms/domain';
 import {
   canonicalCursorId,
   canonicalId,
   canonicalLimit,
+  isoDate,
   LOCATION_TYPES,
   MAX_CODE_LENGTH,
   STOCK_STATES,
@@ -25,6 +27,8 @@ export const DEFAULT_SNAPSHOT_PAGE_SIZE = 500;
 export const MAX_SNAPSHOT_PAGE_SIZE = 1000;
 
 const id = canonicalId;
+/** Free-text search box: a non-blank word or two, never an unbounded string. */
+export const searchText = z.string().trim().min(1, 'Scrivi almeno un carattere').max(100);
 const page = {
   limite: canonicalLimit(MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE),
   dopo_id: canonicalCursorId.optional(),
@@ -65,6 +69,7 @@ export const stockQuery = z.strictObject({
   id_sede: id.optional(),
   id_ubicazione: id.optional(),
   stato: z.enum(STOCK_STATES).optional(),
+  cerca: searchText.optional(),
   limite: snapshotLimit,
   cursore: stockCursor.optional(),
 });
@@ -80,6 +85,9 @@ export const movementsQuery = z.strictObject({
   id_ubicazione: id.optional(),
   id_unita_prodotto: id.optional(),
   tipo: z.string().trim().min(1).max(MAX_CODE_LENGTH).optional(),
+  causale: z.enum(CAUSALI).optional(),
+  dal: isoDate.optional(),
+  al: isoDate.optional(),
   ...page,
 });
 export const locationsQuery = z.strictObject({
@@ -97,7 +105,7 @@ export const reservationsQuery = z.strictObject({
 });
 export const idParams = z.strictObject({ id });
 
-const ok = <T>(dati: T) => ({ ok: true as const, dati });
+export const ok = <T>(dati: T) => ({ ok: true as const, dati });
 
 type Db = RouteDeps['db'];
 
@@ -112,6 +120,11 @@ async function listStock(db: Db, q: z.infer<typeof stockQuery>) {
   if (q.id_sede !== undefined) query = query.where('u.id_sede', '=', q.id_sede);
   if (q.id_ubicazione !== undefined) query = query.where('s.id_ubicazione', '=', q.id_ubicazione);
   if (q.stato !== undefined) query = query.where('s.stato_stock', '=', q.stato);
+  if (q.cerca !== undefined) {
+    query = query
+      .innerJoin('ARTICOLO as a', 'a.id_articolo', 's.id_articolo')
+      .where(containsAny(['a.codice', 'a.descrizione'], q.cerca));
+  }
   const cursor = q.cursore;
   if (cursor !== undefined) {
     query = query.where(
@@ -163,6 +176,9 @@ async function listMovements(db: Db, q: z.infer<typeof movementsQuery>) {
     query = query.where('id_unita_prodotto', '=', q.id_unita_prodotto);
   }
   if (q.tipo !== undefined) query = query.where('tipo', '=', q.tipo);
+  if (q.causale !== undefined) query = query.where('tipo', '=', q.causale);
+  if (q.dal !== undefined) query = query.where('registrato_il', '>=', startOf(q.dal));
+  if (q.al !== undefined) query = query.where(...endBound(q.al));
   const location = q.id_ubicazione;
   if (location !== undefined) {
     query = query.where((eb) =>
@@ -171,6 +187,21 @@ async function listMovements(db: Db, q: z.infer<typeof movementsQuery>) {
   }
   if (q.dopo_id !== undefined) query = query.where('id_movimento', '>', q.dopo_id);
   return query.orderBy('id_movimento').limit(q.limite).execute();
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** First instant of a date, or the instant itself for a full datetime (stored as UTC ISO). */
+function startOf(value: string): string {
+  return DATE_ONLY.test(value) ? `${value}T00:00:00.000Z` : new Date(value).toISOString();
+}
+
+/** Inclusive upper bound: a bare date covers its whole day. */
+function endBound(value: string): ['registrato_il', '<' | '<=', string] {
+  if (!DATE_ONLY.test(value)) return ['registrato_il', '<=', new Date(value).toISOString()];
+  const next = new Date(Date.parse(`${value}T00:00:00.000Z`) + DAY_MS);
+  return ['registrato_il', '<', next.toISOString()];
 }
 
 async function listLocations(db: Db, q: z.infer<typeof locationsQuery>) {
@@ -214,7 +245,7 @@ async function listReservations(db: Db, q: z.infer<typeof reservationsQuery>) {
 }
 
 /** A GET route that needs `wms:read`, validates its query and wraps the result. */
-function readRoute<Q>(
+export function readRoute<Q>(
   app: FastifyInstance,
   url: string,
   schema: z.ZodType<Q>,

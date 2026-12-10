@@ -164,13 +164,42 @@ export async function systemUserId(db: Kysely<DB>): Promise<number> {
  * against their scopes; users by role (`roleHoldsScope`); the system actor always passes.
  */
 export function requireScope(actor: Actor, scope: Scope): void {
-  if (actor.kind === 'sistema') return;
-  if (actor.kind === 'integrazione' && actor.scopes?.includes(scope)) return;
-  if (actor.kind === 'utente' && roleHoldsScope(actor.role, scope)) return;
+  if (holdsScope(actor, scope)) return;
   const subject = actor.kind === 'integrazione' ? 'Il token non ha' : 'Il tuo ruolo non ha';
   throw new DomainError('NON_AUTORIZZATO', `${subject} i permessi per questa operazione.`, {
     details: { ambito: scope },
   });
+}
+
+/** The non-throwing form of `requireScope`. */
+export function holdsScope(actor: Actor, scope: Scope): boolean {
+  if (actor.kind === 'sistema') return true;
+  if (actor.kind === 'integrazione') return actor.scopes?.includes(scope) === true;
+  return actor.kind === 'utente' && roleHoldsScope(actor.role, scope);
+}
+
+/** Token names are lowercase words, so they read well in `integrazione-<nome>`. */
+export const TOKEN_NAME = /^[a-z0-9][a-z0-9-]{0,49}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * `AAAA-MM-GG` → last millisecond of that day (UTC), so the token works through that day.
+ * `formato` for a malformed or impossible date, `passata` when the day is already over.
+ */
+export function tokenExpiryOf(
+  date: string,
+  now = new Date(),
+): { ok: true; scadeIl: string } | { ok: false; motivo: 'formato' | 'passata' } {
+  const instant = new Date(`${date}T23:59:59.999Z`);
+  if (
+    !ISO_DATE.test(date) ||
+    Number.isNaN(instant.getTime()) ||
+    !instant.toISOString().startsWith(date)
+  ) {
+    return { ok: false, motivo: 'formato' };
+  }
+  if (instant.getTime() <= now.getTime()) return { ok: false, motivo: 'passata' };
+  return { ok: true, scadeIl: instant.toISOString() };
 }
 
 /** Request headers that can carry credentials. */

@@ -1,6 +1,8 @@
 import { MASTER_DATA_TYPES, upsertMasterDataSchema, z } from '@nbwms/shared';
 import type { FastifyInstance } from 'fastify';
 import { COMMANDS } from './commands.js';
+import { anomaliesQuery } from './dashboard.js';
+import { ordersQuery, searchableQuery, sitesQuery } from './master-data-read.js';
 import {
   availabilityQuery,
   locationsQuery,
@@ -86,6 +88,58 @@ const okResponse = (dati: JsonSchema = {}) => ({
 
 function readOperation(summary: string, query: z.ZodType): Operation {
   return { summary, parameters: queryParameters(query), responses: okResponse({ type: 'array' }) };
+}
+
+function pagedOperation(summary: string, query: z.ZodType): Operation {
+  return {
+    summary,
+    parameters: queryParameters(query),
+    responses: okResponse({
+      type: 'object',
+      required: ['elementi', 'prossimo'],
+      properties: {
+        elementi: { type: 'array' },
+        prossimo: { type: ['string', 'null'], description: 'Cursore per `dopo`; null in fondo' },
+      },
+    }),
+  };
+}
+
+const objectOperation = (summary: string, extra: Operation = {}): Operation => ({
+  summary,
+  responses: okResponse({ type: 'object' }),
+  ...extra,
+});
+
+/** Reads and token management added for the web interface. */
+function interfacePaths(): Record<string, Operation> {
+  const idPath = [pathParameter('id', { type: 'integer', exclusiveMinimum: 0 })];
+  return {
+    '/api/v1/cruscotto': { get: objectOperation('Numeri della home e riserve scoperte') },
+    '/api/v1/anagrafiche/sedi': { get: pagedOperation('Elenco sedi', sitesQuery) },
+    '/api/v1/anagrafiche/articoli': {
+      get: pagedOperation('Elenco articoli (cerca per codice o descrizione)', searchableQuery),
+    },
+    '/api/v1/anagrafiche/clienti': { get: pagedOperation('Elenco clienti', searchableQuery) },
+    '/api/v1/anagrafiche/fornitori': { get: pagedOperation('Elenco fornitori', searchableQuery) },
+    '/api/v1/anagrafiche/ordini': { get: pagedOperation('Elenco ordini cliente', ordersQuery) },
+    '/api/v1/anagrafiche/ordini/{id}': {
+      get: objectOperation('Ordine cliente con le righe', { parameters: idPath }),
+    },
+    '/api/v1/anomalie': { get: pagedOperation('Anomalie', anomaliesQuery) },
+    '/api/v1/sistema': {
+      get: objectOperation('Stato del sistema (percorso del database solo con wms:admin)'),
+    },
+    '/api/v1/token': {
+      get: objectOperation('Elenco token, senza hash (wms:admin)'),
+      post: objectOperation(
+        'Crea un token: {nome, ambiti, scade_il?}; il valore si vede una volta (wms:admin)',
+      ),
+    },
+    '/api/v1/token/{id}/revoca': {
+      post: objectOperation('Revoca un token (wms:admin)', { parameters: idPath }),
+    },
+  };
 }
 
 function commandPaths(): Record<string, Operation> {
@@ -187,6 +241,7 @@ export function buildOpenApiDocument(): JsonSchema {
         },
       },
       '/api/v1/riserve': { get: readOperation('Riserve', reservationsQuery) },
+      ...interfacePaths(),
       ...commandPaths(),
       '/api/v1/anagrafiche/{tipo}/{id}': masterDataPath(),
       [OPENAPI_PATH]: {

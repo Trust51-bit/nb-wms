@@ -1,0 +1,319 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createSession } from '../src/sessions.js';
+import { bearer, createTestContext, seedStock, type TestContext, tokenWith } from './helpers.js';
+
+let ctx: TestContext;
+let reader: string;
+let admin: string;
+
+beforeEach(async () => {
+  ctx = await createTestContext();
+  reader = (await tokenWith(ctx.db, ['wms:read'])).token;
+  admin = (await tokenWith(ctx.db, ['wms:read', 'wms:admin'])).token;
+});
+
+afterEach(async () => {
+  await ctx.close();
+});
+
+const get = (url: string, token = reader) =>
+  ctx.app.inject({ method: 'GET', url, headers: bearer(token) });
+
+async function cookieFor(role: string): Promise<string> {
+  const ruolo = await ctx.db
+    .selectFrom('RUOLO')
+    .select('id_ruolo')
+    .where('codice', '=', role)
+    .executeTakeFirstOrThrow();
+  const user = await ctx.db
+    .insertInto('UTENTE')
+    .values({
+      nome: 'Prova',
+      cognome: role,
+      email: `${role}@prova.it`,
+      password_hash: '!',
+      id_ruolo: ruolo.id_ruolo,
+    })
+    .returning('id_utente')
+    .executeTakeFirstOrThrow();
+  const { token } = await createSession(ctx.db, user.id_utente);
+  return `nbwms_sessione=${token}`;
+}
+
+async function addCustomer(id: number, ragione: string) {
+  await ctx.db
+    .insertInto('CLIENTE')
+    .values({ id_cliente: id, tipo: 'azienda', ragione_sociale: ragione })
+    .execute();
+}
+
+describe('dashboard', () => {
+  it('dashboard counts match giacenze', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 10);
+    await seedStock(ctx.db, ctx.otherArticleId, ctx.shelfB, 4);
+    await ctx.db
+      .insertInto('RISERVA')
+      .values({
+        id_articolo: ctx.articleId,
+        id_sede: ctx.siteId,
+        quantita: 3,
+        creato_da: 1,
+      })
+      .execute();
+    const res = await get('/api/v1/cruscotto');
+    expect(res.statusCode).toBe(200);
+    const d = res.json().dati;
+    expect(d).toMatchObject({
+      articoli_a_stock: 2,
+      pezzi_disponibili: 14,
+      pezzi_riservati: 3,
+      pezzi_bloccati: 0,
+      pezzi_in_controllo: 0,
+      anomalie_aperte: 0,
+      avvisi_crm_in_errore: 0,
+    });
+    expect(d.ultimi_movimenti).toHaveLength(2);
+    expect(d.ultimi_movimenti[0].id_movimento).toBeGreaterThan(d.ultimi_movimenti[1].id_movimento);
+  });
+
+  it('riserve_scoperte lists negative libera', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 2);
+    await ctx.db
+      .insertInto('RISERVA')
+      .values({ id_articolo: ctx.articleId, id_sede: ctx.siteId, quantita: 5, creato_da: 1 })
+      .execute();
+    const d = (await get('/api/v1/cruscotto')).json().dati;
+    expect(d.riserve_scoperte).toEqual([
+      {
+        id_articolo: ctx.articleId,
+        codice: 'VITI-M4',
+        descrizione: 'VITI-M4',
+        id_sede: ctx.siteId,
+        libera: -3,
+      },
+    ]);
+  });
+});
+
+describe('master data reads', () => {
+  it('master data lists paginate with cursor', async () => {
+    for (let i = 1; i <= 5; i += 1) await addCustomer(i, `Cliente ${i}`);
+    const first = (await get('/api/v1/anagrafiche/clienti?limite=2')).json();
+    expect(first.dati.elementi.map((c: { id_cliente: number }) => c.id_cliente)).toEqual([1, 2]);
+    expect(typeof first.dati.prossimo).toBe('string');
+    const second = (
+      await get(`/api/v1/anagrafiche/clienti?limite=2&dopo=${first.dati.prossimo}`)
+    ).json();
+    expect(second.dati.elementi.map((c: { id_cliente: number }) => c.id_cliente)).toEqual([3, 4]);
+    const last = (
+      await get(`/api/v1/anagrafiche/clienti?limite=2&dopo=${second.dati.prossimo}`)
+    ).json();
+    expect(last.dati.elementi).toHaveLength(1);
+    expect(last.dati.prossimo).toBeNull();
+    expect((await get('/api/v1/anagrafiche/sedi')).json().dati.elementi).toHaveLength(2);
+  });
+
+  it('cerca matches codice and descrizione case-insensitively', async () => {
+    const byCode = (await get('/api/v1/anagrafiche/articoli?cerca=viti')).json();
+    expect(byCode.dati.elementi.map((a: { codice: string }) => a.codice)).toEqual(['VITI-M4']);
+    await ctx.db
+      .updateTable('ARTICOLO')
+      .set({ descrizione: 'Dado esagonale' })
+      .where('id_articolo', '=', ctx.otherArticleId)
+      .execute();
+    const byDesc = (await get('/api/v1/anagrafiche/articoli?cerca=ESAGON')).json();
+    expect(byDesc.dati.elementi).toHaveLength(1);
+    expect((await get('/api/v1/anagrafiche/articoli?cerca=%25')).json().dati.elementi).toHaveLength(
+      0,
+    );
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 1);
+    await seedStock(ctx.db, ctx.otherArticleId, ctx.shelfB, 1);
+    const stock = (await get('/api/v1/giacenze?cerca=esagon')).json();
+    expect(stock.dati).toHaveLength(1);
+    expect(stock.dati[0].id_articolo).toBe(ctx.otherArticleId);
+  });
+
+  it('ordine detail includes righe', async () => {
+    await addCustomer(1, 'Rossi Srl');
+    await ctx.db
+      .insertInto('ORDINE_CLIENTE')
+      .values({ id_ordine: 7, codice: 'OC-7', id_cliente: 1, id_sede_lavoro: ctx.siteId })
+      .execute();
+    await ctx.db
+      .insertInto('RIGA_ORDINE')
+      .values({
+        id_ordine: 7,
+        id_articolo: ctx.articleId,
+        descrizione: 'Viti',
+        quantita: 4,
+      })
+      .execute();
+    const list = (await get('/api/v1/anagrafiche/ordini?cerca=rossi&stato=confermato')).json();
+    expect(list.dati.elementi).toHaveLength(1);
+    const detail = (await get('/api/v1/anagrafiche/ordini/7')).json().dati;
+    expect(detail).toMatchObject({ id_ordine: 7, codice: 'OC-7', cliente: 'Rossi Srl' });
+    expect(detail.righe).toEqual([
+      expect.objectContaining({
+        id_articolo: ctx.articleId,
+        codice_articolo: 'VITI-M4',
+        descrizione_articolo: 'VITI-M4',
+        quantita: 4,
+      }),
+    ]);
+    expect((await get('/api/v1/anagrafiche/ordini/99')).statusCode).toBe(404);
+  });
+
+  it('unknown anagrafica tipo is 404', async () => {
+    const res = await get('/api/v1/anagrafiche/pianeti');
+    expect(res.statusCode).toBe(404);
+    expect(res.json().errore.codice).toBe('NON_TROVATO');
+  });
+
+  it('anomalie filter by stato and tipo', async () => {
+    const base = {
+      tipo: 'RISERVA_SCOPERTA',
+      contesto: 'prova',
+      id_sede: ctx.siteId,
+      descrizione: 'x',
+      id_utente: 1,
+    };
+    await ctx.db.insertInto('ANOMALIA').values(base).execute();
+    await ctx.db
+      .insertInto('ANOMALIA')
+      .values({ ...base, stato: 'risolta', chiusa_il: '2026-12-01T00:00:00.000Z' })
+      .execute();
+    const open = (await get('/api/v1/anomalie?stato=aperta')).json().dati;
+    expect(open.elementi).toHaveLength(1);
+    const closed = (await get('/api/v1/anomalie?stato=chiusa&tipo=RISERVA_SCOPERTA')).json().dati;
+    expect(closed.elementi).toHaveLength(1);
+    expect((await get('/api/v1/anomalie?tipo=ALTRO')).json().dati.elementi).toHaveLength(0);
+  });
+});
+
+describe('movimenti filters', () => {
+  it('movimenti filtered by causale and date range', async () => {
+    await seedStock(ctx.db, ctx.articleId, ctx.shelfA, 10);
+    await seedStock(ctx.db, ctx.otherArticleId, ctx.shelfB, 4);
+    await ctx.db
+      .updateTable('MOVIMENTO_STOCK')
+      .set({ registrato_il: '2026-11-01T10:00:00.000Z' })
+      .where('id_articolo', '=', ctx.otherArticleId)
+      .execute();
+    const all = (await get('/api/v1/movimenti?causale=ADJUSTMENT_IN')).json().dati;
+    expect(all).toHaveLength(2);
+    expect((await get('/api/v1/movimenti?causale=OUTBOUND')).json().dati).toHaveLength(0);
+    const day = (await get('/api/v1/movimenti?dal=2026-11-01&al=2026-11-01')).json().dati;
+    expect(day).toHaveLength(1);
+    expect(day[0].id_articolo).toBe(ctx.otherArticleId);
+    const byLocation = (await get(`/api/v1/movimenti?id_ubicazione=${ctx.shelfA}`)).json().dati;
+    expect(byLocation).toHaveLength(1);
+  });
+});
+
+describe('sistema', () => {
+  it('sistema hides percorso for magazzino', async () => {
+    const magazzino = await cookieFor('tecnico_magazzino');
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/sistema',
+      headers: { cookie: magazzino },
+    });
+    expect(res.statusCode).toBe(200);
+    const d = res.json().dati;
+    expect(d.database).toBeNull();
+    expect(d.outbox).toEqual({ in_coda: 0, in_errore: 0, ultimo_errore: null });
+    expect(typeof d.versione).toBe('string');
+    expect(Number.isNaN(Date.parse(d.avvio_il))).toBe(false);
+    const adminCookie = await cookieFor('amministratore');
+    const asAdmin = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/sistema',
+      headers: { cookie: adminCookie },
+    });
+    expect(asAdmin.json().dati.database.percorso).toEqual(expect.any(String));
+    expect((await get('/api/v1/sistema', admin)).json().dati.database).not.toBeNull();
+    expect((await get('/api/v1/sistema')).json().dati.database).toBeNull();
+  });
+});
+
+describe('token API', () => {
+  const post = (url: string, payload: unknown, headers: Record<string, string>) =>
+    ctx.app.inject({ method: 'POST', url, headers, payload: payload as Record<string, unknown> });
+
+  it('token API: admin creates, lists without hash, revokes; magazzino gets 403', async () => {
+    const created = await post(
+      '/api/v1/token',
+      { nome: 'crm-prova', ambiti: ['wms:read'] },
+      bearer(admin),
+    );
+    expect(created.statusCode).toBe(200);
+    const { id, token } = created.json().dati;
+    expect(token).toMatch(/^nbw_/);
+    expect((await get('/api/v1/cruscotto', token)).statusCode).toBe(200);
+    const list = (await get('/api/v1/token', admin)).json().dati;
+    const mine = list.find((t: { id_token: number }) => t.id_token === id);
+    expect(mine).toMatchObject({ nome: 'crm-prova', ambiti: ['wms:read'], revocato_il: null });
+    expect(JSON.stringify(list)).not.toContain('hash_token');
+    expect(JSON.stringify(list)).not.toContain(token);
+    const revoked = await post(`/api/v1/token/${id}/revoca`, {}, bearer(admin));
+    expect(revoked.statusCode).toBe(200);
+    expect((await get('/api/v1/cruscotto', token)).statusCode).toBe(401);
+    expect((await post(`/api/v1/token/${id}/revoca`, {}, bearer(admin))).statusCode).toBe(404);
+    const magazzino = { cookie: await cookieFor('tecnico_magazzino') };
+    expect(
+      (await ctx.app.inject({ method: 'GET', url: '/api/v1/token', headers: magazzino }))
+        .statusCode,
+    ).toBe(403);
+    expect(
+      (await post('/api/v1/token', { nome: 'x', ambiti: ['wms:read'] }, magazzino)).statusCode,
+    ).toBe(403);
+    expect((await post(`/api/v1/token/${id}/revoca`, {}, magazzino)).statusCode).toBe(403);
+    expect((await get('/api/v1/token')).statusCode).toBe(403);
+  });
+
+  it('token API validates name, scopes and expiry like the CLI', async () => {
+    const bad = [
+      { nome: 'Nome Non Valido', ambiti: ['wms:read'] },
+      { nome: 'ok', ambiti: [] },
+      { nome: 'ok', ambiti: ['wms:inesistente'] },
+      { nome: 'ok', ambiti: ['wms:read'], scade_il: '2020-01-01' },
+      { nome: 'ok', ambiti: ['wms:read'], scade_il: 'ieri' },
+    ];
+    for (const payload of bad) {
+      const res = await post('/api/v1/token', payload, bearer(admin));
+      expect(res.statusCode).toBe(400);
+      expect(res.json().errore.campi).toBeDefined();
+    }
+    const good = await post(
+      '/api/v1/token',
+      { nome: 'ok', ambiti: ['wms:read'], scade_il: '2999-12-31' },
+      bearer(admin),
+    );
+    expect(good.statusCode).toBe(200);
+  });
+});
+
+describe('validation', () => {
+  it('invalid filters give 400 with campi', async () => {
+    for (const url of [
+      '/api/v1/anomalie?stato=boh',
+      '/api/v1/anagrafiche/clienti?limite=0',
+      '/api/v1/anagrafiche/clienti?limite=501',
+      '/api/v1/anagrafiche/clienti?dopo=%25%25%25',
+      '/api/v1/anagrafiche/articoli?cerca=',
+      '/api/v1/movimenti?dal=ieri',
+      '/api/v1/movimenti?causale=NOPE',
+    ]) {
+      const res = await get(url);
+      expect(res.statusCode, url).toBe(400);
+      expect(res.json().errore.campi, url).toBeDefined();
+    }
+  });
+
+  it('new lists default limite to 50', async () => {
+    for (let i = 1; i <= 52; i += 1) await addCustomer(i, `C${i}`);
+    const res = (await get('/api/v1/anagrafiche/clienti')).json();
+    expect(res.dati.elementi).toHaveLength(50);
+    expect(res.dati.prossimo).not.toBeNull();
+  });
+});

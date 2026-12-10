@@ -54,3 +54,15 @@ export {
   type StockPair,
 } from './ledger/write.js';
 export { enqueueStockChanged, STOCK_CHANGED_EVENT, type StockChangedPayload } from './outbox.js';
+export { listAnomalies } from './queries/anomalies.js';
+export { dashboardOf } from './queries/dashboard.js';
+export {
+  listArticles,
+  listCustomers,
+  listOrders,
+  listSites,
+  listSuppliers,
+  orderDetail,
+} from './queries/master-data.js';
+export { containsAny, decodeCursor, type Page, pageOf } from './queries/paging.js';
+export { outboxStatus } from './queries/system.js';

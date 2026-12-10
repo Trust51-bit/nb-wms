@@ -11,7 +11,9 @@ import {
   isScope,
   listTokens,
   revokeToken,
+  TOKEN_NAME,
   type TokenSummary,
+  tokenExpiryOf,
 } from './auth.js';
 import { ConfigError, DEFAULT_DB_PATH, loadConfig, type ServerConfig } from './config.js';
 import { assertWebhookSecret, OutboxWorker, purgeOutbox } from './outbox-worker.js';
@@ -39,8 +41,6 @@ export const EXIT_OK = 0;
 export const EXIT_FAILURE = 1;
 export const EXIT_USAGE = 2;
 
-const TOKEN_NAME = /^[a-z0-9][a-z0-9-]{0,49}$/;
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const IDLE_SWEEP_MS = 200;
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 
@@ -226,20 +226,14 @@ function tokenInput(values: { nome?: string; ambiti?: string; scade?: string }):
   return { nome, ambiti: ambiti as Scope[], ...(scadeIl === undefined ? {} : { scadeIl }) };
 }
 
-/** `AAAA-MM-GG` → last millisecond of that day (UTC): the token works through that day. */
 function endOfDay(date: string): string {
-  const instant = new Date(`${date}T23:59:59.999Z`);
-  if (
-    !ISO_DATE.test(date) ||
-    Number.isNaN(instant.getTime()) ||
-    !instant.toISOString().startsWith(date)
-  ) {
-    throw new UsageError('--scade deve essere una data valida nel formato AAAA-MM-GG.');
-  }
-  if (instant.getTime() <= Date.now()) {
-    throw new UsageError('--scade deve essere una data nel futuro.');
-  }
-  return instant.toISOString();
+  const expiry = tokenExpiryOf(date);
+  if (expiry.ok) return expiry.scadeIl;
+  throw new UsageError(
+    expiry.motivo === 'formato'
+      ? '--scade deve essere una data valida nel formato AAAA-MM-GG.'
+      : '--scade deve essere una data nel futuro.',
+  );
 }
 
 function tokenId(value: string | undefined): number {
