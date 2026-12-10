@@ -5,13 +5,7 @@ import { type Kysely, sql } from 'kysely';
 import { sessionTokenOf } from '../auth.js';
 import { parseOrThrow } from '../errors.js';
 import { hashPassword, verifyPassword } from '../passwords.js';
-import {
-  createSession,
-  resolveSession,
-  revokeSession,
-  SESSION_COOKIE,
-  SESSION_TTL_MS,
-} from '../sessions.js';
+import { createSession, resolveSession, revokeSession, SESSION_COOKIE } from '../sessions.js';
 
 // Human login: POST creates a cookie session, GET reads it, DELETE ends it. These routes sit
 // outside the API auth hook (login needs no credentials) but behind the origin guard.
@@ -49,7 +43,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionDeps): 
     const input = parseOrThrow(loginSchema, request.body);
     const user = await authenticateUser(db, input.utente, input.password, now());
     const session = await createSession(db, user.id, now());
-    setSessionCookie(request, reply, session.token, SESSION_TTL_MS / 1000);
+    setSessionCookie(request, reply, session.token);
     return { ok: true, dati: { utente: user } };
   });
 
@@ -63,7 +57,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: SessionDeps): 
   app.delete('/api/v1/sessione', async (request, reply) => {
     const token = sessionTokenOf(request.headers.cookie);
     if (token !== undefined) await revokeSession(db, token, now());
-    setSessionCookie(request, reply, '', 0);
+    setSessionCookie(request, reply, '', true);
     return { ok: true, dati: null };
   });
 }
@@ -76,9 +70,12 @@ function setSessionCookie(
   request: FastifyRequest,
   reply: FastifyReply,
   value: string,
-  maxAgeSeconds: number,
+  clear = false,
 ): void {
-  const attributes = ['HttpOnly', 'SameSite=Strict', 'Path=/', `Max-Age=${maxAgeSeconds}`];
+  // No Max-Age on login: the cookie lasts the browser session and the server enforces the
+  // sliding 8 h expiry (a fixed Max-Age would drop it even while in use).
+  const attributes = ['HttpOnly', 'SameSite=Strict', 'Path=/'];
+  if (clear) attributes.push('Max-Age=0');
   if (request.protocol === 'https') attributes.push('Secure');
   reply.header('Set-Cookie', `${SESSION_COOKIE}=${value}; ${attributes.join('; ')}`);
 }
@@ -115,7 +112,7 @@ async function authenticateUser(
   const email = identifier.trim().toLowerCase();
   const user = await db
     .selectFrom('UTENTE')
-    .select(['id_utente', 'password_hash', 'attivo', 'bloccato_fino'])
+    .select(['id_utente', 'password_hash', 'attivo'])
     .where('email', '=', email)
     .executeTakeFirst();
   const usable = user !== undefined && user.attivo === 1 && (await isAllowedHere(db, email));
@@ -123,11 +120,12 @@ async function authenticateUser(
     await verifyPassword(password, await dummyPasswordHash());
     throw new DomainError('NON_AUTENTICATO', INVALID_CREDENTIALS);
   }
-  if (user.bloccato_fino !== null && Date.parse(user.bloccato_fino) > now.getTime()) {
+  // Count the attempt before the (slow, asynchronous) verification, in one statement, so
+  // parallel guesses cannot all pass the lock check: at most 5 get through per lock window.
+  if (!(await claimAttempt(db, user.id_utente, now))) {
     throw new DomainError('TROPPI_TENTATIVI', LOCKED_MESSAGE);
   }
   if (!(await verifyPassword(password, user.password_hash))) {
-    await recordFailure(db, user.id_utente, now);
     throw new DomainError('NON_AUTENTICATO', INVALID_CREDENTIALS);
   }
   await db
@@ -149,16 +147,23 @@ async function isAllowedHere(db: Kysely<DB>, email: string): Promise<boolean> {
   return marker?.valore === '1';
 }
 
-/** Atomic: the fifth consecutive failure locks the user and resets the counter. */
-async function recordFailure(db: Kysely<DB>, userId: number, now: Date): Promise<void> {
+/**
+ * Atomically takes one attempt for the user; false while the user is locked. The fifth
+ * attempt locks the user for LOCK_DURATION_MS and resets the counter. A success resets both.
+ */
+async function claimAttempt(db: Kysely<DB>, userId: number, now: Date): Promise<boolean> {
   const lockedUntil = new Date(now.getTime() + LOCK_DURATION_MS).toISOString();
   const reachesLimit = sql`tentativi_falliti + 1 >= ${MAX_LOGIN_FAILURES}`;
-  await db
+  const result = await db
     .updateTable('UTENTE')
     .set({
       tentativi_falliti: sql`CASE WHEN ${reachesLimit} THEN 0 ELSE tentativi_falliti + 1 END`,
       bloccato_fino: sql`CASE WHEN ${reachesLimit} THEN ${lockedUntil} ELSE bloccato_fino END`,
     })
     .where('id_utente', '=', userId)
-    .execute();
+    .where((eb) =>
+      eb.or([eb('bloccato_fino', 'is', null), eb('bloccato_fino', '<=', now.toISOString())]),
+    )
+    .executeTakeFirst();
+  return result.numUpdatedRows > 0n;
 }

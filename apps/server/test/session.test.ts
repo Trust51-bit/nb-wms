@@ -140,6 +140,22 @@ describe('login and session', () => {
     expect(row).toEqual({ tentativi_falliti: 0, bloccato_fino: null });
   });
 
+  it('10 parallel wrong attempts cannot get around the lockout', async () => {
+    await addUser('a@esempio.it', 'consultazione');
+    const attempts = await Promise.all(
+      Array.from({ length: 10 }, () => login('a@esempio.it', 'sbagliata')),
+    );
+    expect(attempts.filter((res) => res.statusCode === 401)).toHaveLength(5);
+    expect(attempts.filter((res) => res.statusCode === 429)).toHaveLength(5);
+    expect((await login('a@esempio.it', PASSWORD)).statusCode).toBe(429);
+  });
+
+  it('login cookie has no Max-Age or Expires, so the server owns the sliding expiry', async () => {
+    await addUser('a@esempio.it', 'consultazione');
+    const line = String((await login('a@esempio.it', PASSWORD)).headers['set-cookie']);
+    expect(line).not.toMatch(/max-age|expires/i);
+  });
+
   it('logout revokes', async () => {
     const cookie = await loggedIn('a@esempio.it', 'consultazione');
     const out = await app.inject({
