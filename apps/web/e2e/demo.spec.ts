@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { fillFirstRowAdjustment, loginThroughDemoBox, newestMovementId } from './helpers.js';
 
 const TOAST = 'Operazione registrata';
+const COMMAND_DELAY_MS = 800;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -10,10 +11,12 @@ test('demo flow', async ({ page }) => {
   await loginThroughDemoBox(page, 'admin');
   await expect(page.locator('.stat')).toHaveCount(6);
 
-  // 3. Giacenze: rectify +2 on the first row, with a reason, and see the toast.
+  // 3. Giacenze: rectify +2 on the first row, with a reason: a new movement appears.
+  const beforeAdjustment = await newestMovementId(page);
   await fillFirstRowAdjustment(page, 'Collaudo');
   await page.getByRole('button', { name: 'Conferma rettifica' }).click();
   await expect(page.getByText(TOAST).last()).toBeVisible();
+  await expect.poll(() => newestMovementId(page)).toBe(beforeAdjustment + 1);
 
   // 4. Riserve: a new reservation.
   await page.getByRole('link', { name: 'Riserve' }).click();
@@ -23,9 +26,12 @@ test('demo flow', async ({ page }) => {
   await reserve.getByRole('button', { name: /SSD-480/ }).click();
   await reserve.getByLabel('Sede').selectOption({ index: 1 });
   await reserve.getByLabel('Quantità').fill('1');
+  const withoutOrder = page.getByRole('row').filter({ hasText: 'Senza ordine' });
+  await expect(withoutOrder).toHaveCount(0);
   await reserve.getByRole('button', { name: 'Riserva', exact: true }).click();
-  await expect(page.getByText(TOAST).last()).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(withoutOrder).toHaveCount(1); // the new reservation is in the list
+  await expect(withoutOrder).toContainText('SSD-480');
 
   // 5. Movimenti: reverse the rectification (the newest movement).
   await page.getByRole('link', { name: 'Movimenti' }).click();
@@ -36,8 +42,8 @@ test('demo flow', async ({ page }) => {
   await reverse.getByLabel('Motivo', { exact: true }).fill('Prova annullata');
   await reverse.getByRole('button', { name: 'Storna', exact: true }).click();
   await page.getByRole('button', { name: 'Conferma storno' }).click();
-  await expect(page.getByText(TOAST).last()).toBeVisible();
-  await expect(page.getByRole('row').nth(1)).toContainText('Storno');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('row').nth(1)).toContainText(/Storno del n\. \d+/);
 
   // 6. Log out.
   await page.getByRole('button', { name: 'Esci' }).click();
@@ -86,12 +92,23 @@ test('a double click on a confirm button registers exactly one movement', async 
   await loginThroughDemoBox(page, 'admin');
   const before = await newestMovementId(page);
 
-  await fillFirstRowAdjustment(page, 'Doppio clic');
-  await page.getByRole('button', { name: 'Conferma rettifica' }).dblclick();
-  await expect(page.getByText(TOAST).last()).toBeVisible();
+  // Slow the server down so the second click lands while the first request is still in flight.
+  let posts = 0;
+  await page.route('**/api/v1/comandi/adjust-authorized', async (route) => {
+    posts += 1;
+    await new Promise((resolve) => setTimeout(resolve, COMMAND_DELAY_MS));
+    await route.continue();
+  });
 
-  // Wait until the new movement is visible in the list, then check that only one was added.
-  await page.getByRole('link', { name: 'Movimenti' }).click();
-  await expect(page.getByRole('row').nth(1)).toContainText('Rettifica +');
+  await fillFirstRowAdjustment(page, 'Doppio clic');
+  // Two clicks in the same tick, on a button that is still visible and enabled.
+  await page.getByRole('button', { name: 'Conferma rettifica' }).evaluate((element) => {
+    const button = element as HTMLButtonElement;
+    button.click();
+    button.click();
+  });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  expect(posts).toBe(1);
   expect(await newestMovementId(page)).toBe(before + 1);
 });

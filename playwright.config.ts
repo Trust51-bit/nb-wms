@@ -5,11 +5,14 @@ import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 8431;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
-// A fresh demo database per run, so every run starts from the same seeded data.
-const demoDir = mkdtempSync(join(tmpdir(), 'nbwms-e2e-'));
+// A fresh demo database per run. The directory is created once by the main process and shared
+// with the workers through the environment; the global teardown deletes it.
+process.env.NBWMS_E2E_DIR ??= mkdtempSync(join(tmpdir(), 'nbwms-e2e-'));
+const demoDir = process.env.NBWMS_E2E_DIR;
 
 export default defineConfig({
   testDir: 'apps/web/e2e',
+  globalTeardown: './apps/web/e2e/teardown.ts',
   // The tests share one server and one database, and some of them write: run them in order.
   workers: 1,
   fullyParallel: false,
